@@ -8,7 +8,7 @@ INDEX=['https://www.mlb.com/news','https://www.mlbplayers.com/press-releases']
 HOSTS={'www.mlb.com','www.mlbplayers.com'}
 class Page(HTMLParser):
     def __init__(self):
-        super().__init__(); self.links=[]; self.meta={}; self.anchor=None; self.ld=None; self.structured=[]; self.times=[]
+        super().__init__(); self.links=[]; self.meta={}; self.anchor=None; self.ld=None; self.structured=[]; self.times=[]; self.visible=[]
     def handle_starttag(self,tag,attrs):
         a=dict(attrs)
         if tag=='a' and a.get('href'): self.anchor=[a['href'], a.get('aria-label','')+' '+a.get('title','')]
@@ -18,6 +18,7 @@ class Page(HTMLParser):
         if tag=='script' and a.get('type','').lower()=='application/ld+json': self.ld=[]
         if tag=='time' and a.get('datetime') and a.get('itemprop','').lower()=='datepublished': self.times.append(a['datetime'])
     def handle_data(self,data):
+        self.visible.append(data)
         if self.anchor is not None: self.anchor[1]+=' '+data
         if self.ld is not None: self.ld.append(data)
     def handle_endtag(self,tag):
@@ -43,14 +44,23 @@ class Page(HTMLParser):
                     if not title and isinstance(n.get('headline'),str): title=n['headline']
                     if isinstance(n.get('datePublished'),str): dates.append(('JSON-LD',n['datePublished']))
         dates.extend(('time',d) for d in self.times)
-        valid=[]
+        # Explicitly labelled publication dates only; never infer from copyright or navigation.
+        for m in re.finditer(r"\bPublished(?: on)?\s*:?\s*([A-Za-z]+ \d{1,2},? \d{4})", ' '.join(self.visible), re.I):
+            for fmt in ('%B %d, %Y','%B %d %Y','%b %d, %Y','%b %d %Y'):
+                try:
+                    dates.append(('labelled publication date',datetime.datetime.strptime(m.group(1),fmt).date().isoformat())); break
+                except ValueError: pass
+        valid=[]; days=[]
         for source,d in dates:
             try:
+                if re.fullmatch(r'\d{4}-\d{2}-\d{2}',d):
+                    days.append((source,datetime.date.fromisoformat(d))); continue
                 dt=datetime.datetime.fromisoformat(d.replace('Z','+00:00'))
                 if dt.tzinfo is not None: valid.append((source,dt))
             except ValueError: pass
         if valid and len({d for _,d in valid})==1: return title,valid[0][1].isoformat(),valid[0][0]
-        return title,'','conflicting dates' if valid else 'no timezone-aware publication date'
+        if not valid and days and len({d for _,d in days})==1: return title,days[0][1].isoformat(),days[0][0]+' (date only)'
+        return title,'','conflicting dates' if valid or days else 'no explicit publication date'
 
 def discover(index,page):
     found={}
@@ -72,16 +82,22 @@ def fetch(url):
 def allowed(url):
     p=urllib.parse.urlparse(url); return p.scheme=='https' and p.hostname in HOSTS
 
-def candidate(title,date,url):
+def candidate(title,date,url,now=None):
     if not allowed(url): return None
+    now=now or datetime.datetime.now(datetime.timezone.utc)
     try:
-        dt=datetime.datetime.fromisoformat(date.replace('Z','+00:00'))
-        if dt.tzinfo is None or dt<=datetime.datetime.fromisoformat(START) or dt>datetime.datetime.now(datetime.timezone.utc): return None
+        if re.fullmatch(r'\d{4}-\d{2}-\d{2}',date):
+            midnight=datetime.datetime.combine(datetime.date.fromisoformat(date),datetime.time(),datetime.timezone.utc)
+            dt=midnight-datetime.timedelta(hours=14)
+            latest=midnight+datetime.timedelta(days=1,hours=12)
+            if latest>now: return None
+        else: dt=datetime.datetime.fromisoformat(date.replace('Z','+00:00'))
+        if dt.tzinfo is None or dt<=datetime.datetime.fromisoformat(START) or dt>now: return None
     except (ValueError,AttributeError): return None
-    t=title.lower().strip().rstrip('.')
+    t=re.sub(r'\s*\|\s*(?:mlbpa|mlb(?:\.com)?)\s*$','',title.lower()).strip().rstrip('.')
     if re.search(r'\b(could|may|might|would|hope|expected|reportedly|if|proposal|talks|tentative)\b|\?',t): return None
     if re.fullmatch(r'(?:the )?(?:mlb |baseball )?lockout (?:has ended|ends|is over)',t) or re.fullmatch(r'mlb (?:ends|lifts) (?:the |its )?lockout',t):
-        return {'status':'recovery','timestamp':dt.isoformat(),'source':url,'title':title}
+        return {'status':'recovery','timestamp':dt.isoformat(),'source':url,'title':title,'publication':date,'timestamp_kind':'lower_bound' if len(date)==10 else 'exact'}
     return None
 
 def update(state,events):
@@ -103,9 +119,14 @@ def main():
         page=Page(); page.feed('<script type="application/ld+json">{"@type":"NewsArticle","headline":"MLB lockout ends","datePublished":"2026-12-03T10:00:00Z"}</script>'); assert page.article()==('MLB lockout ends',d,'JSON-LD')
         page=Page(); page.feed('<meta name="parsely-pub-date" content="2026-12-03T10:00:00Z">'); assert page.article()[1]==d
         page=Page(); page.feed('<a href="/press-releases/players-statement">Players statement on work stoppage</a>'); assert len(discover(INDEX[1],page))==1
-        page=Page(); page.feed('<meta name="datePublished" content="2026-12-03">'); assert page.article()[1]==''
+        page=Page(); page.feed('<meta name="datePublished" content="2026-12-03">'); assert page.article()[1]=='2026-12-03'
         page=Page(); page.feed('<meta name="datePublished" content="2026-12-03T10:00:00Z"><meta name="pubdate" content="2026-12-04T10:00:00Z">'); assert page.article()[1]==''
-        print('11 fixture checks passed'); return
+        now=datetime.datetime(2026,12,6,tzinfo=datetime.timezone.utc)
+        assert candidate('MLB lockout ends | MLBPA','2026-12-03',INDEX[1],now)['timestamp_kind']=='lower_bound'
+        assert candidate('MLB lockout ends','2026-12-02',INDEX[1],now) is None
+        assert candidate('MLB lockout ends','2026-12-06',INDEX[1],now) is None
+        page=Page(); page.feed('<p>Published on December 3, 2026</p>'); assert page.article()[1]=='2026-12-03'
+        print('15 fixture checks passed'); return
     path=pathlib.Path(args.state); state=json.loads(path.read_text()) if path.exists() else seed; events=[]
     print('Initial status:',state['status'], '(saved state)' if path.exists() else '(configured seed; not live verification)')
     successful=0; articles=0
