@@ -1,35 +1,3 @@
-import Foundation
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
-struct Club: Codable { let id:Int; let name:String }
-struct Clubs: Codable { let teams:[Club] }
-struct Person: Codable { let id:Int; let fullName:String? }
-struct Position: Codable { let abbreviation:String? }
-struct Status: Codable { let code:String?; let description:String? }
-struct Entry: Codable { let person:Person; let position:Position?; let status:Status? }
-struct Roster: Codable { let roster:[Entry] }
-struct Evidence: Codable { let player:Int; let from:Int?; let to:Int; let dealDate:String; let observed:String; let status:String; let authority:String; let level:String; let source:String }
-struct Ledger: Codable { let history:[Evidence] }
-struct Member: Codable { let id:Int; let name:String; var team:Int; var position:String?; var availability:String; var pending:Bool }
-struct Snapshot: Codable { let updated:Date; let clubs:[Club]; let official:[Int:Member]; let projected:[Int:Member]; let warnings:[String] }
-// Availability is separate from membership and pending contract status.
-func classify(_ status:Status?) -> String {
- let d=(status?.description ?? "").lowercased(); let c=(status?.code ?? "").uppercased()
- if d.contains("rehab") {return "rehab"}
- if d.contains("injured") || d.contains("disabled list") || ["IL7","IL10","IL15","IL60","D7","D10","D15","D60"].contains(c) {return "injured"}
- if d.contains("day-to-day") || d.contains("day to day") {return "day-to-day"}
- if d.contains("suspend") || d.contains("restricted") {return "restricted"}
- if d.contains("designated") || d.contains("outright") {return "ineligible"}
- if d.contains("option") || d.contains("minor league") {return "minors"}
- if d == "active" || c == "A" {return "active"}
- return "unknown"
-}
-struct AvailabilityRow: Codable {let player:Int;let team:Int;let status:String;let pending:Bool;let currentEligible:Bool;let projectedCandidate:Bool}
-func availability(_ m:Member, active:Set<Int>) -> AvailabilityRow {
- let current = !m.pending && active.contains(m.id) && ["active","day-to-day"].contains(m.availability)
- let projected = !["ineligible","restricted"].contains(m.availability)
- return AvailabilityRow(player:m.id,team:m.team,status:m.availability,pending:m.pending,currentEligible:current,projectedCandidate:projected)
 }
 func reconcile(_ baseline:[Int:Member], _ history:[Evidence], _ names:[Int:String], _ teams:Set<Int>) -> ([Int:Member],[Int:Member],[String]) {
  var official=baseline; var projected=baseline; var warnings:[String]=[]
@@ -80,6 +48,23 @@ func guarded(_ baseline:[Int:Member],_ history:[Evidence],_ moves:[Move],_ names
  var result=reconcile(baseline,filtered,names,teams);result.2 += warnings
  return result
 }
+// Reject unexplained membership losses rather than publish a partial roster.
+// A recent, unambiguous official membership event must support each removal.
+func unexplainedLosses(_ previous:[Int:Member], _ incoming:[Int:Member], _ moves:[Move], _ teams:Set<Int>, since:String) -> [Int] {
+ var latest:[Int:String]=[:]; var outcomes:[Int:Set<String>]=[:]
+ for m in moves {
+  guard let id=m.person?.id, let date=m.date, date.count>=10, let outcome=membership(m,teams) else {continue}
+  let day=String(date.prefix(10)); guard day>=since else {continue}
+  if day>(latest[id] ?? "") {latest[id]=day;outcomes[id]=[outcome]}
+  else if day==latest[id] {outcomes[id,default:[]].insert(outcome)}
+ }
+ return previous.values.filter { old in
+  if incoming[old.id]?.team==old.team {return false}
+  guard let evidence=outcomes[old.id],evidence.count==1 else {return true}
+  if let new=incoming[old.id] {return evidence != ["team:\(new.team)"]}
+  return evidence != ["remove"]
+ }.map(\.id).sorted()
+}
 func fetch<T:Decodable>(_ path:String,_ query:[String:String]) async throws -> T {var c=URLComponents(string:"https://statsapi.mlb.com/api/v1/"+path)!;c.queryItems=query.map{URLQueryItem(name:$0.key,value:$0.value)};var r=URLRequest(url:c.url!);r.timeoutInterval=25;let (d,res)=try await URLSession.shared.data(for:r);guard (res as? HTTPURLResponse)?.statusCode==200 else {throw URLError(.badServerResponse)};return try JSONDecoder().decode(T.self,from:d)}
 func fixture(_ status:String,_ authority:String,_ to:Int=2)->Evidence {Evidence(player:10,from:1,to:to,dealDate:"2026-11-29",observed:"2026-11-30",status:status,authority:authority,level:"major",source:"fixture")}
 let base=[10:Member(id:10,name:"Sample",team:1,position:"SS",availability:"active",pending:false)]
@@ -94,6 +79,15 @@ let newer=Move(id:100,person:Person(id:10,fullName:"Sample"),fromTeam:Club(id:2,
 precondition(guarded(base,[c,p],[newer],[:],[1,2]).1[10]?.team == 1)
 precondition(guarded(base,[c,p],[],[:],[1,2]).0[10]?.team == 2)
 print("PASS newer free agency and waiver claim block stale overlays; official announcement overlay retained")
+precondition(unexplainedLosses(base,[:],[],[1,2],since:"2026-11-30")==[10])
+precondition(unexplainedLosses(base,[:],[departure],[1,2],since:"2026-11-30").isEmpty)
+precondition(unexplainedLosses(base,[:],[departure],[1,2],since:"2026-12-02")==[10])
+precondition(unexplainedLosses(base,base,[],[1,2],since:"2026-11-30").isEmpty)
+var transferred=base; transferred[10]?.team=2
+let transfer=Move(id:101,person:Person(id:10,fullName:"Sample"),fromTeam:Club(id:1,name:"A"),toTeam:Club(id:2,name:"B"),date:"2026-12-01",typeDesc:"Trade",description:nil)
+precondition(unexplainedLosses(base,transferred,[transfer],[1,2],since:"2026-11-30").isEmpty)
+precondition(unexplainedLosses(base,transferred,[],[1,2],since:"2026-11-30")==[10])
+print("PASS incomplete roster protection fixtures")
 precondition(classify(Status(code:"D60",description:"60-day injured list")) == "injured")
 precondition(classify(Status(code:nil,description:"Rehab Assignment")) == "rehab")
 precondition(classify(nil) == "unknown")
@@ -119,12 +113,16 @@ do {
  let moves:Moves=try await fetch("transactions",["sportId":"1","startDate":start,"endDate":fmt.string(from:today)])
  print("MLB reconciliation window: \(start) through \(fmt.string(from:today)); \(moves.transactions.count) records")
  let result=guarded(baseline,history.filter{!conflicts.contains($0.player)},moves.transactions,names,Set(clubs.teams.map(\.id)));warnings += result.2
+ if FileManager.default.fileExists(atPath:cache.path) {
+  let previous=try JSONDecoder().decode(Snapshot.self,from:Data(contentsOf:cache))
+  let losses=unexplainedLosses(previous.official,result.0,moves.transactions,Set(clubs.teams.map(\.id)),since:fmt.string(from:previous.updated))
+  guard losses.isEmpty else {
+   print("ROSTER PROTECTION: unexplained membership changes for player IDs \(losses); retaining previous generation")
+   throw NSError(domain:"Unexplained roster membership losses",code:1)
+  }
+ }
+
  let rows=result.1.values.map{availability($0,active:activeByTeam[$0.team] ?? [])}.sorted{$0.player<$1.player}
  for (status,group) in Dictionary(grouping:rows,by:{$0.status}).sorted(by:{$0.key<$1.key}) {print("AVAILABILITY \(status): \(group.count)")}
  print("Active-feed eligible: \(rows.filter{$0.currentEligible}.count); projected candidates: \(rows.filter{$0.projectedCandidate}.count)")
  try JSONEncoder().encode(rows).write(to:URL(fileURLWithPath:"availability-snapshot.json"),options:.atomic)
- let snapshot=Snapshot(updated:Date(),clubs:clubs.teams,official:result.0,projected:result.1,warnings:warnings)
- try JSONEncoder().encode(snapshot).write(to:cache,options:.atomic)
- for id in Set(history.map(\.player)).sorted() {print("PLAYER \(id) \(result.1[id]?.name ?? "unresolved") | official \(result.0[id]?.team.description ?? "none") | projected \(result.1[id]?.team.description ?? "none") | pending \(result.1[id]?.pending ?? false)")}
- for w in warnings {print("REVIEW \(w)")};print("Saved 30-team snapshot: \(result.0.count) official, \(result.1.count) projected")
-} catch {print("FAIL refresh: \(error). Previous snapshot left unchanged; use --cached if available.");exit(1)}
