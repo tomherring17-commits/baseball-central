@@ -63,6 +63,22 @@ func membership(_ m:Move, _ teams:Set<Int>) -> String? {
  if ["Trade","Claimed Off Waivers","Selected","Signed as Free Agent"].contains(type), let to=m.toTeam?.id, teams.contains(to) {return "team:\(to)"}
  return nil
 }
+// Reject unexplained losses from the last verified official roster.
+func unexplainedChanges(_ previous: Snapshot, _ baseline: [Int:Member], _ moves: [Move], _ teams: Set<Int>, since: String) -> [Int] {
+ let latest = Dictionary(grouping: moves.filter { m in
+  guard let date=m.date, date.count >= 10, String(date.prefix(10)) >= since, membership(m,teams) != nil else {return false}
+  return m.person != nil
+ }, by: {$0.person!.id})
+ return previous.official.values.filter { old in
+  let current=baseline[old.id]
+  if current?.team == old.team {return false}
+  let events=latest[old.id] ?? []
+  guard let day=events.compactMap({$0.date.map{String($0.prefix(10))}}).max() else {return true}
+  let outcomes=Set(events.filter{$0.date?.hasPrefix(day) == true}.compactMap{membership($0,teams)})
+  if let current {return outcomes != ["team:\(current.team)"]}
+  return outcomes != ["remove"]
+ }.map(\.id).sorted()
+}
 func guarded(_ baseline:[Int:Member],_ history:[Evidence],_ moves:[Move],_ names:[Int:String],_ teams:Set<Int>) -> ([Int:Member],[Int:Member],[String]) {
  var warnings:[String]=[]; var latest:[Int:[Move]]=[:]
  for m in moves {guard let id=m.person?.id,let date=m.date, date.count>=10,membership(m,teams) != nil else {continue}
@@ -101,6 +117,15 @@ precondition(!availability(base[10]!,active:[]).currentEligible)
 precondition(availability(base[10]!,active:[10]).currentEligible)
 precondition(!availability(a.1[10]!,active:[10]).currentEligible)
 print("PASS availability classification and current/projected eligibility fixtures")
+let previousFixture=Snapshot(updated:Date(),clubs:[],official:base,projected:base,warnings:[])
+precondition(unexplainedChanges(previousFixture,[:],[],[1,2],since:"2026-12-01") == [10])
+precondition(unexplainedChanges(previousFixture,base,[],[1,2],since:"2026-12-01").isEmpty)
+precondition(unexplainedChanges(previousFixture,[:],[departure],[1,2],since:"2026-12-01").isEmpty)
+precondition(unexplainedChanges(previousFixture,[:],[departure],[1,2],since:"2026-12-02") == [10])
+precondition(unexplainedChanges(previousFixture,b.0,[],[1,2],since:"2026-12-01") == [10])
+let transfer=Move(id:101,person:Person(id:10,fullName:"Sample"),fromTeam:Club(id:1,name:"A"),toTeam:Club(id:2,name:"B"),date:"2026-12-01",typeDesc:"Trade",description:nil)
+precondition(unexplainedChanges(previousFixture,b.0,[transfer],[1,2],since:"2026-12-01").isEmpty)
+print("PASS incomplete roster protection fixtures")
 let cache=URL(fileURLWithPath:"roster-snapshot.json");let ledgerURL=URL(fileURLWithPath:"transaction-ledger.json")
 if CommandLine.arguments.contains("--cached") {let s=try JSONDecoder().decode(Snapshot.self,from:Data(contentsOf:cache));print("CACHED snapshot from \(s.updated): \(s.clubs.count) teams, \(s.projected.count) projected players; not live");exit(0)}
 if !CommandLine.arguments.contains("--live") {print("Run --live for MLB rosters and existing transaction ledger.");exit(0)}
@@ -118,6 +143,14 @@ do {
  let today=Date();let start=fmt.string(from:today.addingTimeInterval(-90*86400))
  let moves:Moves=try await fetch("transactions",["sportId":"1","startDate":start,"endDate":fmt.string(from:today)])
  print("MLB reconciliation window: \(start) through \(fmt.string(from:today)); \(moves.transactions.count) records")
+ if FileManager.default.fileExists(atPath:cache.path) {
+  let previous=try JSONDecoder().decode(Snapshot.self,from:Data(contentsOf:cache))
+  let missing=unexplainedChanges(previous,baseline,moves.transactions,Set(clubs.teams.map(\.id)),since:fmt.string(from:previous.updated))
+  if !missing.isEmpty {
+   print("ROSTER PROTECTION: unexplained membership changes for \(missing); retaining previous generation")
+   throw URLError(.cannotParseResponse)
+  }
+ }
  let result=guarded(baseline,history.filter{!conflicts.contains($0.player)},moves.transactions,names,Set(clubs.teams.map(\.id)));warnings += result.2
  let rows=result.1.values.map{availability($0,active:activeByTeam[$0.team] ?? [])}.sorted{$0.player<$1.player}
  for (status,group) in Dictionary(grouping:rows,by:{$0.status}).sorted(by:{$0.key<$1.key}) {print("AVAILABILITY \(status): \(group.count)")}
