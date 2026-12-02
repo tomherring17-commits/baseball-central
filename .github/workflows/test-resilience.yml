@@ -1,0 +1,32 @@
+name: Test Baseball Central Resilience
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  resilience:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: '6.0'
+      - name: Build offline test components
+        run: |
+          for target in StatsIntegrationProbe RefreshProbe RosterProbe InjuryProbe ProspectProbe; do
+            swift build --product "$target"
+          done
+      - name: Run isolated resilience fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin=$(swift build --show-bin-path)
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          cd "$scratch"
+          for target in StatsIntegrationProbe RefreshProbe RosterProbe InjuryProbe ProspectProbe; do
+            echo "Testing $target"
+            "$bin/$target"
+          done
+          echo 'PASS isolated resilience fixture suite'
