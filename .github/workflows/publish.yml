@@ -52,6 +52,38 @@ jobs:
             echo 'First backup run; using existing Actions cache if available'
           fi
 
+      - name: Determine labour operating mode
+        run: |
+          state="$RUNNER_TEMP/labour-status.json"
+          if [ -f depth-cache/labour-status.json ]; then
+            cp depth-cache/labour-status.json "$state"
+          fi
+          if timeout 180s python3 labour-status.py --state "$state"; then
+            echo 'Labour detector completed'
+          else
+            echo '::warning::Labour detector failed; using saved state if valid'
+          fi
+          python3 - <<'PY'
+          import os, json, pathlib, datetime, shutil
+          state = pathlib.Path(os.environ['RUNNER_TEMP']) / 'labour-status.json'
+          mode = 'unknown'
+          try:
+              data = json.loads(state.read_text())
+              stamp = datetime.datetime.fromisoformat(data['timestamp'])
+              if stamp.tzinfo is None or stamp > datetime.datetime.now(datetime.timezone.utc):
+                  raise ValueError('Invalid timestamp')
+              if data['status'] not in ('lockout', 'recovery'):
+                  raise ValueError('Unsupported detector status')
+              mode = data['status']
+              pathlib.Path('depth-cache').mkdir(exist_ok=True)
+              shutil.copyfile(state, 'depth-cache/labour-status.json')
+          except (OSError, ValueError, KeyError, TypeError) as exc:
+              print('::warning::No usable labour state: '+str(exc))
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write('BC_LABOUR_MODE='+mode+'\n')
+          print('SELECTED LABOUR MODE: '+mode)
+          PY
+
       - uses: swift-actions/setup-swift@v2
         with:
           swift-version: '6.0'
@@ -152,6 +184,7 @@ jobs:
                   copy(p, target/'platoon-cache'/p.name)
           copy(source/'refresh-cache/current', target/'refresh-cache/current')
           copy(root/'current', dest/'current')
+          copy(root/'labour-status.json', dest/'labour-status.json', False)
           print('Verified backup prepared')
           PY
 
