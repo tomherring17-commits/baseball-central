@@ -81,6 +81,15 @@ func unexplainedChanges(_ previous: Snapshot, _ baseline: [Int:Member], _ moves:
   return outcomes != ["remove"]
  }.map(\.id).sorted()
 }
+// Additional conservative membership guard for lockout diagnostics.
+func unexplainedAdditions(_ previous: Snapshot, _ baseline: [Int:Member], _ moves: [Move], _ teams: Set<Int>, since: String) -> [Int] {
+ let additions = baseline.values.filter { previous.official[$0.id] == nil }
+ return additions.filter { member in
+  let events = moves.filter { $0.person?.id == member.id && ($0.date ?? "").count >= 10 && String(($0.date ?? "").prefix(10)) >= since && membership($0,teams) != nil }
+  guard let day = events.compactMap({$0.date.map{String($0.prefix(10))}}).max() else {return true}
+  return Set(events.filter{$0.date?.hasPrefix(day) == true}.compactMap{membership($0,teams)}) != ["team:\(member.team)"]
+ }.map(\.id).sorted()
+}
 // Record official roster membership as confirmation of a pending team assignment.
 // Do not infer contract terms or cancellation from missing reports.
 func confirmRosterMembership(_ baseline:[Int:Member], _ history:[Evidence], _ moves:[Move], _ teams:Set<Int>, today:String) -> [Evidence] {
@@ -146,6 +155,12 @@ precondition(unexplainedChanges(previousFixture,b.0,[],[1,2],since:"2026-12-01")
 let transfer=Move(id:101,person:Person(id:10,fullName:"Sample"),fromTeam:Club(id:1,name:"A"),toTeam:Club(id:2,name:"B"),date:"2026-12-01",typeDesc:"Trade",description:nil)
 precondition(unexplainedChanges(previousFixture,b.0,[transfer],[1,2],since:"2026-12-01").isEmpty)
 print("PASS incomplete roster protection fixtures")
+let emptyFixture=Snapshot(updated:Date(),clubs:[],official:[:],projected:[:],warnings:[])
+precondition(unexplainedAdditions(emptyFixture,base,[],[1,2],since:"2026-12-01") == [10])
+precondition(unexplainedAdditions(emptyFixture,b.0,[transfer],[1,2],since:"2026-12-01").isEmpty)
+precondition(unexplainedAdditions(previousFixture,base,[],[1,2],since:"2026-12-01").isEmpty)
+print("PASS lockout addition protection fixtures")
+
 let promoted=confirmRosterMembership(b.0,[p],[],[1,2],today:"2026-12-02")
 precondition(promoted.count == 2 && promoted.last?.status == "confirmed")
 precondition(confirmRosterMembership(b.0,promoted,[],[1,2],today:"2026-12-03").count == 2)
