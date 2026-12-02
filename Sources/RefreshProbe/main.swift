@@ -44,7 +44,11 @@ func refresh() throws {
  let full=fm.fileExists(atPath:stage.appendingPathComponent("statistics-snapshot.json").path)
  let partial=stage.appendingPathComponent("statistics-partial.json")
  if !full {guard !savant,let data=try? Data(contentsOf:partial),let obj=try? JSONSerialization.jsonObject(with:data) as? [String:Any],let warnings=obj["warnings"] as? [String],warnings==["Savant not requested"] else{throw NSError(domain:"Incomplete statistics; previous generation retained",code:1)}}
- state.stats=Date();state.statsMode=mode
+ let output=stage.appendingPathComponent(full ? "statistics-snapshot.json":"statistics-partial.json")
+ let obj=try JSONSerialization.jsonObject(with:Data(contentsOf:output)) as? [String:Any]
+ let statuses=obj?["sourceStatus"] as? [String:[String:Any]] ?? [:]
+ guard !statuses.isEmpty else{throw NSError(domain:"Missing statistics provenance",code:1)}
+ if statuses.values.contains(where:{$0["mode"] as? String == "fallback"}) {state.stats=nil;print("STATISTICS DEGRADED: retry on next refresh")}else{state.stats=Date()};state.statsMode=mode
  }
  try JSONEncoder().encode(state).write(to:stateURL,options:.atomic)
  try publish(stage,root,files.filter{fm.fileExists(atPath:stage.appendingPathComponent($0).path)})

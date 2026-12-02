@@ -21,7 +21,7 @@ struct Member: Codable {let id:Int;let name:String;let team:Int;let pending:Bool
 struct Roster: Codable {let updated:Date;let projected:[Int:Member]}
 struct MetricRow: Codable {let player:Int;let season:Int;let source:String;let group:String;let position:String?;let metrics:[String:Double]}
 struct Profile: Codable {let member:Member;let rows:[MetricRow]}
-struct Output: Codable {let updated:Date;let rosterUpdated:Date;let seasons:[Int];let profiles:[Int:Profile];let warnings:[String]}
+struct Output: Codable {let updated:Date;let rosterUpdated:Date;let seasons:[Int];let profiles:[Int:Profile];let warnings:[String];let sourceStatus:[String:DatasetStatus]}
 typealias Obj = [String:Any]
 func numeric(_ v:Any)->Double? {let n = (v as? NSNumber)?.doubleValue ?? (v as? String).flatMap(Double.init);return n.flatMap{$0.isFinite ? $0:nil}}
 func mlbRows(_ obj:Obj,_ year:Int,_ group:String)->[MetricRow] {
@@ -48,15 +48,32 @@ func reusable(_ entry:CachedDataset?, source:String, year:Int, group:String, act
  let ttl:Double = year == activeYear-1 ? 7*86400 : 30*86400
  return age >= 0 && age < ttl && entry.rows.allSatisfy{$0.player > 0 && $0.source == source && $0.season == year && $0.group == group}
 }
-func dataset(_ cache:inout SourceCache, source:String, year:Int, group:String, activeYear:Int, fetch:() async throws -> [MetricRow]) async throws -> [MetricRow] {
+struct DatasetStatus: Codable { let fetched: Date; let mode: String }
+func compatible(_ entry:CachedDataset?, source:String, year:Int, group:String, activeYear:Int, now:Date)->Bool {
+ guard let entry, year <= activeYear, !entry.rows.isEmpty else{return false}
+ let age=now.timeIntervalSince(entry.fetched)
+ let limit:Double = year == activeYear ? 48*3600 : 90*86400
+ return age >= 0 && age < limit && entry.rows.contains{!$0.metrics.isEmpty} && entry.rows.allSatisfy{$0.player > 0 && $0.source == source && $0.season == year && $0.group == group}
+}
+func dataset(_ cache:inout SourceCache, status:inout [String:DatasetStatus], source:String, year:Int, group:String, activeYear:Int, fetch:() async throws -> [MetricRow]) async throws -> [MetricRow] {
  let key=cacheKey(source,year,group)
  if reusable(cache.datasets[key],source:source,year:year,group:group,activeYear:activeYear,now:Date()),let entry=cache.datasets[key] {
+  status[key]=DatasetStatus(fetched:entry.fetched,mode:"historical-cache")
   print("HISTORICAL CACHE HIT: \(source) \(year) \(group): \(entry.rows.count) rows");return entry.rows
  }
- let rows=try await fetch()
- guard !rows.isEmpty,rows.allSatisfy({$0.player > 0 && $0.source == source && $0.season == year && $0.group == group}) else{throw ProbeError("Invalid source rows")}
- if year < activeYear {cache.datasets[key]=CachedDataset(fetched:Date(),rows:rows);print("HISTORICAL CACHE UPDATED: \(source) \(year) \(group)")}
- return rows
+ do {
+  let rows=try await fetch()
+  let entry=CachedDataset(fetched:Date(),rows:rows)
+  guard compatible(entry,source:source,year:year,group:group,activeYear:activeYear,now:Date()) else{throw ProbeError("Invalid source rows")}
+  cache.datasets[key]=entry;status[key]=DatasetStatus(fetched:entry.fetched,mode:"fresh")
+  print("\(year < activeYear ? "HISTORICAL CACHE UPDATED" : "ACTIVE CACHE UPDATED"): \(source) \(year) \(group)")
+  return rows
+ } catch {
+  guard compatible(cache.datasets[key],source:source,year:year,group:group,activeYear:activeYear,now:Date()),let entry=cache.datasets[key] else{throw error}
+  status[key]=DatasetStatus(fetched:entry.fetched,mode:"fallback")
+  print("VERIFIED FALLBACK: \(source) \(year) \(group); fetched \(entry.fetched); reason: \(error)")
+  return entry.rows
+ }
 }
 let fixture=mlbRows(["stats":[["splits":[["player":["id":7],"stat":["era":"3.20","inningsPitched":"12.2","whip":"--","wins":0]]]]]],2026,"pitching")
 precondition(fixture.count==1 && fixture[0].metrics["inningsOuts"]==38 && fixture[0].metrics["whip"]==nil && fixture[0].metrics["wins"]==0)
@@ -72,6 +89,21 @@ precondition(reusable(cached,source:"MLB",year:2026,group:"pitching",activeYear:
 precondition(!reusable(cached,source:"MLB",year:2026,group:"pitching",activeYear:2028,now:cacheNow.addingTimeInterval(30*86400)))
 precondition(!reusable(cached,source:"Savant",year:2026,group:"pitching",activeYear:2027,now:cacheNow))
 print("PASS historical cache age, season and source fixtures")
+if !CommandLine.arguments.contains("--live") {
+var testCache=SourceCache();var testStatus:[String:DatasetStatus]=[:]
+let testKey=cacheKey("MLB",2026,"pitching")
+let oldDate=Date().addingTimeInterval(-3600)
+testCache.datasets[testKey]=CachedDataset(fetched:oldDate,rows:fixture)
+let fallback=try await dataset(&testCache,status:&testStatus,source:"MLB",year:2026,group:"pitching",activeYear:2026){throw ProbeError("Simulated outage")}
+precondition(fallback.count==1 && testStatus[testKey]?.mode=="fallback" && testCache.datasets[testKey]?.fetched==oldDate)
+_ = try await dataset(&testCache,status:&testStatus,source:"MLB",year:2026,group:"pitching",activeYear:2026){fixture}
+precondition(testStatus[testKey]?.mode=="fresh")
+for bad in [nil,CachedDataset(fetched:Date().addingTimeInterval(-49*3600),rows:fixture),CachedDataset(fetched:Date(),rows:sample)] as [CachedDataset?] {
+ testCache.datasets[testKey]=bad
+ do {_ = try await dataset(&testCache,status:&testStatus,source:"MLB",year:2026,group:"pitching",activeYear:2026){throw ProbeError("Simulated outage")};fatalError("Unsafe fallback")}catch{}
+}
+print("PASS fallback timestamp, recovery, missing, expired and incompatible cache fixtures")
+}
 if !CommandLine.arguments.contains("--live") {print("Run --live after RosterProbe --live; optionally --savant where permitted.");exit(0)}
 do {
  let roster=try JSONDecoder().decode(Roster.self,from:Data(contentsOf:URL(fileURLWithPath:"roster-snapshot.json")))
@@ -79,19 +111,19 @@ do {
  let cacheURL=URL(fileURLWithPath:"historical-statistics-cache.json")
  var cache=(try? JSONDecoder().decode(SourceCache.self,from:Data(contentsOf:cacheURL))) ?? SourceCache()
  if cache.version != 1 {cache=SourceCache()}
- cache.datasets=cache.datasets.filter{_,entry in entry.rows.first.map{seasons.contains($0.season) && $0.season < year} ?? false}
- var all:[MetricRow]=[];var warnings:[String]=[]
+ cache.datasets=cache.datasets.filter{_,entry in entry.rows.first.map{seasons.contains($0.season) && $0.season <= year} ?? false}
+ var status:[String:DatasetStatus]=[:];var all:[MetricRow]=[];var warnings:[String]=[]
  for y in seasons {for group in ["hitting","pitching","fielding"] {do {
  let url=endpoint("https://statsapi.mlb.com/api/v1/stats",["stats":"season","group":group,"season":String(y),"sportIds":"1","playerPool":"ALL","limit":"10000"])
- let rows=try await dataset(&cache,source:"MLB",year:y,group:group,activeYear:year){let obj=try JSONSerialization.jsonObject(with:await get(url)) as? Obj ?? [:];return mlbRows(obj,y,group)};all += rows;print("PASS MLB \(y) \(group): \(rows.count) rows")
+ let rows=try await dataset(&cache,status:&status,source:"MLB",year:y,group:group,activeYear:year){let obj=try JSONSerialization.jsonObject(with:await get(url)) as? Obj ?? [:];return mlbRows(obj,y,group)};all += rows;print("PASS MLB \(y) \(group): \(rows.count) rows")
  }catch{warnings.append("MLB \(y) \(group): \(error)")}}}
  if CommandLine.arguments.contains("--savant") {for y in seasons {let feeds=[Feed(name:"expected hitting",path:"expected_statistics",query:["type":"batter","filter":"","min":"1"],metrics:[]),Feed(name:"expected pitching",path:"expected_statistics",query:["type":"pitcher","filter":"","min":"1"],metrics:[]),Feed(name:"hitter contact",path:"statcast",query:["type":"batter","min":"1"],metrics:[]),Feed(name:"pitcher contact",path:"statcast",query:["type":"pitcher","min":"1"],metrics:[]),Feed(name:"OAA",path:"outs_above_average",query:["type":"Fielder","startYear":String(y),"endYear":String(y),"split":"yes","team":"","range":"year","min":"q","pos":""],metrics:[]),Feed(name:"sprint",path:"sprint_speed",query:["min":"10","position":"","team":""],metrics:[])]
- for f in feeds {do{var q=f.query;q["year"]=String(y);q["csv"]="true";let rows=try await dataset(&cache,source:"Savant",year:y,group:f.name,activeYear:year){let d=try await get(endpoint("https://baseballsavant.mlb.com/leaderboard/"+f.path,q));return try savantRows(String(decoding:d,as:UTF8.self),y,f.name)};all += rows;print("PASS Savant \(y) \(f.name): \(rows.count) rows")}catch{warnings.append("Savant \(y) \(f.name): \(error)")}}}} else {warnings.append("Savant not requested")}
+ for f in feeds {do{var q=f.query;q["year"]=String(y);q["csv"]="true";let rows=try await dataset(&cache,status:&status,source:"Savant",year:y,group:f.name,activeYear:year){let d=try await get(endpoint("https://baseballsavant.mlb.com/leaderboard/"+f.path,q));return try savantRows(String(decoding:d,as:UTF8.self),y,f.name)};all += rows;print("PASS Savant \(y) \(f.name): \(rows.count) rows")}catch{warnings.append("Savant \(y) \(f.name): \(error)")}}}} else {warnings.append("Savant not requested")}
  let grouped=Dictionary(grouping:all,by:{$0.player});let profiles=roster.projected.mapValues{Profile(member:$0,rows:grouped[$0.id] ?? [])};let covered=profiles.values.filter{!$0.rows.isEmpty}.count
  print("COVERAGE \(covered)/\(profiles.count) projected players; \(profiles.count-covered) without statistics")
  for w in warnings{print("REVIEW \(w)")}
  guard covered>0 else{throw ProbeError("No joined statistics")}
- let out=Output(updated:Date(),rosterUpdated:roster.updated,seasons:seasons,profiles:profiles,warnings:warnings)
+ let out=Output(updated:Date(),rosterUpdated:roster.updated,seasons:seasons,profiles:profiles,warnings:warnings,sourceStatus:status)
  if warnings.isEmpty || warnings == ["Savant not requested"] {try JSONEncoder().encode(cache).write(to:cacheURL,options:.atomic)}
  let path=warnings.isEmpty ? "statistics-snapshot.json":"statistics-partial.json";try JSONEncoder().encode(out).write(to:URL(fileURLWithPath:path),options:.atomic);print("Saved \(path)")
 }catch{print("FAIL \(error)");exit(1)}
