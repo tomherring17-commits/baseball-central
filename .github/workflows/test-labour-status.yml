@@ -1,0 +1,24 @@
+name: Test MLB Labour Status
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run detector self-tests
+        run: python3 labour-status.py --self-test
+
+      - name: Test live labour detection
+        run: python3 labour-status.py --state /tmp/labour-status.json
+
+      - name: Display detected labour status
+        run: cat /tmp/labour-status.json
