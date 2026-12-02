@@ -26,7 +26,34 @@ fi
 if [[ -d "$source_dir/platoon-cache" ]]; then cp -R "$source_dir/platoon-cache" "$stage/"; fi
 cd "$stage"
 "$bin/RefreshProbe" --live "$@"
-for probe in InjuryProbe ProspectProbe UsageProbe RankingProbe LineupProbe LikelyProbe RotationProbe BullpenProbe PlatoonProbe DiagnosticsProbe; do
+# Reuse injury evidence only when roster membership and availability are unchanged.
+if python3 - "$source_dir" "$stage" <<'PYCODE'
+import json, pathlib, sys, datetime
+from zoneinfo import ZoneInfo
+old, new = map(pathlib.Path, sys.argv[1:])
+def roster(root):
+    pointer = (root/'refresh-cache/current').read_text().strip()
+    data = json.loads((root/'refresh-cache/generations'/pointer/'roster-snapshot.json').read_text())
+    return {k:data[k] for k in ('official','projected','clubs')}
+try:
+    prior = json.loads((old/'injury-snapshot.json').read_text())
+    now = datetime.datetime.now(ZoneInfo('America/New_York'))
+    age = now.timestamp() - (prior['updated'] + 978307200)
+    limit = 3600 if 3 <= now.month <= 10 else 21600
+    if not (0 <= age < limit and prior['endDate'] == now.date().isoformat() and roster(old) == roster(new)):
+        sys.exit(1)
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit(1)
+PYCODE
+then
+  cp "$source_dir/injury-snapshot.json" "$stage/"
+  echo 'INJURY CACHE HIT: reuse evidence and rebuild current roster rows'
+  "$bin/InjuryProbe" --reuse
+else
+  echo 'INJURY CACHE REFRESH: missing, expired or roster changed'
+  "$bin/InjuryProbe" --live
+fi
+for probe in ProspectProbe UsageProbe RankingProbe LineupProbe LikelyProbe RotationProbe BullpenProbe PlatoonProbe DiagnosticsProbe; do
   "$bin/$probe" --live
 done
 for f in injury prospect usage ranking optimal-lineup likely-lineup rotation bullpen platoon; do test -s "$f-snapshot.json"; done
