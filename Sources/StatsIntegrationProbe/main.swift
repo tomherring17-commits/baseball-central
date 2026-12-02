@@ -55,11 +55,24 @@ func compatible(_ entry:CachedDataset?, source:String, year:Int, group:String, a
  let limit:Double = year == activeYear ? 48*3600 : 90*86400
  return age >= 0 && age < limit && entry.rows.contains{!$0.metrics.isEmpty} && entry.rows.allSatisfy{$0.player > 0 && $0.source == source && $0.season == year && $0.group == group}
 }
-func dataset(_ cache:inout SourceCache, status:inout [String:DatasetStatus], source:String, year:Int, group:String, activeYear:Int, fetch:() async throws -> [MetricRow]) async throws -> [MetricRow] {
+// Conservative calendar approximation; March through October use the shorter interval.
+func activeTTL(_ now:Date)->Double {
+ var cal=Calendar(identifier:.gregorian);cal.timeZone=TimeZone(identifier:"America/New_York")!
+ return (3...10).contains(cal.component(.month,from:now)) ? 3*3600 : 24*3600
+}
+func activeReusable(_ entry:CachedDataset?,source:String,year:Int,group:String,activeYear:Int,now:Date,force:Bool)->Bool {
+ guard !force,year == activeYear,let entry,compatible(entry,source:source,year:year,group:group,activeYear:activeYear,now:now) else{return false}
+ return now.timeIntervalSince(entry.fetched) < activeTTL(now)
+}
+func dataset(_ cache:inout SourceCache, status:inout [String:DatasetStatus], source:String, year:Int, group:String, activeYear:Int, forceActive:Bool = true, fetch:() async throws -> [MetricRow]) async throws -> [MetricRow] {
  let key=cacheKey(source,year,group)
  if reusable(cache.datasets[key],source:source,year:year,group:group,activeYear:activeYear,now:Date()),let entry=cache.datasets[key] {
   status[key]=DatasetStatus(fetched:entry.fetched,mode:"historical-cache")
   print("HISTORICAL CACHE HIT: \(source) \(year) \(group): \(entry.rows.count) rows");return entry.rows
+ }
+ if activeReusable(cache.datasets[key],source:source,year:year,group:group,activeYear:activeYear,now:Date(),force:forceActive),let entry=cache.datasets[key] {
+  status[key]=DatasetStatus(fetched:entry.fetched,mode:"active-cache")
+  print("ACTIVE CACHE HIT: \(source) \(year) \(group): \(entry.rows.count) rows");return entry.rows
  }
  do {
   let rows=try await fetch()
@@ -88,6 +101,10 @@ precondition(!reusable(cached,source:"MLB",year:2026,group:"pitching",activeYear
 precondition(reusable(cached,source:"MLB",year:2026,group:"pitching",activeYear:2028,now:cacheNow.addingTimeInterval(8*86400)))
 precondition(!reusable(cached,source:"MLB",year:2026,group:"pitching",activeYear:2028,now:cacheNow.addingTimeInterval(30*86400)))
 precondition(!reusable(cached,source:"Savant",year:2026,group:"pitching",activeYear:2027,now:cacheNow))
+precondition(activeReusable(cached,source:"MLB",year:2026,group:"pitching",activeYear:2026,now:cacheNow,force:false))
+precondition(!activeReusable(cached,source:"MLB",year:2026,group:"pitching",activeYear:2026,now:cacheNow,force:true))
+precondition(!activeReusable(cached,source:"MLB",year:2026,group:"pitching",activeYear:2026,now:cacheNow.addingTimeInterval(86400),force:false))
+print("PASS active cache scheduling fixtures")
 print("PASS historical cache age, season and source fixtures")
 if !CommandLine.arguments.contains("--live") {
 var testCache=SourceCache();var testStatus:[String:DatasetStatus]=[:]
@@ -115,10 +132,10 @@ do {
  var status:[String:DatasetStatus]=[:];var all:[MetricRow]=[];var warnings:[String]=[]
  for y in seasons {for group in ["hitting","pitching","fielding"] {do {
  let url=endpoint("https://statsapi.mlb.com/api/v1/stats",["stats":"season","group":group,"season":String(y),"sportIds":"1","playerPool":"ALL","limit":"10000"])
- let rows=try await dataset(&cache,status:&status,source:"MLB",year:y,group:group,activeYear:year){let obj=try JSONSerialization.jsonObject(with:await get(url)) as? Obj ?? [:];return mlbRows(obj,y,group)};all += rows;print("PASS MLB \(y) \(group): \(rows.count) rows")
+ let rows=try await dataset(&cache,status:&status,source:"MLB",year:y,group:group,activeYear:year,forceActive:CommandLine.arguments.contains("--retry-degraded")){let obj=try JSONSerialization.jsonObject(with:await get(url)) as? Obj ?? [:];return mlbRows(obj,y,group)};all += rows;print("PASS MLB \(y) \(group): \(rows.count) rows")
  }catch{warnings.append("MLB \(y) \(group): \(error)")}}}
  if CommandLine.arguments.contains("--savant") {for y in seasons {let feeds=[Feed(name:"expected hitting",path:"expected_statistics",query:["type":"batter","filter":"","min":"1"],metrics:[]),Feed(name:"expected pitching",path:"expected_statistics",query:["type":"pitcher","filter":"","min":"1"],metrics:[]),Feed(name:"hitter contact",path:"statcast",query:["type":"batter","min":"1"],metrics:[]),Feed(name:"pitcher contact",path:"statcast",query:["type":"pitcher","min":"1"],metrics:[]),Feed(name:"OAA",path:"outs_above_average",query:["type":"Fielder","startYear":String(y),"endYear":String(y),"split":"yes","team":"","range":"year","min":"q","pos":""],metrics:[]),Feed(name:"sprint",path:"sprint_speed",query:["min":"10","position":"","team":""],metrics:[])]
- for f in feeds {do{var q=f.query;q["year"]=String(y);q["csv"]="true";let rows=try await dataset(&cache,status:&status,source:"Savant",year:y,group:f.name,activeYear:year){let d=try await get(endpoint("https://baseballsavant.mlb.com/leaderboard/"+f.path,q));return try savantRows(String(decoding:d,as:UTF8.self),y,f.name)};all += rows;print("PASS Savant \(y) \(f.name): \(rows.count) rows")}catch{warnings.append("Savant \(y) \(f.name): \(error)")}}}} else {warnings.append("Savant not requested")}
+ for f in feeds {do{var q=f.query;q["year"]=String(y);q["csv"]="true";let rows=try await dataset(&cache,status:&status,source:"Savant",year:y,group:f.name,activeYear:year,forceActive:CommandLine.arguments.contains("--retry-degraded")){let d=try await get(endpoint("https://baseballsavant.mlb.com/leaderboard/"+f.path,q));return try savantRows(String(decoding:d,as:UTF8.self),y,f.name)};all += rows;print("PASS Savant \(y) \(f.name): \(rows.count) rows")}catch{warnings.append("Savant \(y) \(f.name): \(error)")}}}} else {warnings.append("Savant not requested")}
  let grouped=Dictionary(grouping:all,by:{$0.player});let profiles=roster.projected.mapValues{Profile(member:$0,rows:grouped[$0.id] ?? [])};let covered=profiles.values.filter{!$0.rows.isEmpty}.count
  print("COVERAGE \(covered)/\(profiles.count) projected players; \(profiles.count-covered) without statistics")
  for w in warnings{print("REVIEW \(w)")}

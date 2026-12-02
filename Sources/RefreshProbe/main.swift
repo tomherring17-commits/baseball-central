@@ -40,7 +40,7 @@ func refresh() throws {
  // Statistics profiles are tied to the roster generation. Rebuild when roster changes, using existing probe.
  if statsDue || rosterDue {
  for f in ["statistics-snapshot.json","statistics-partial.json"] {try? fm.removeItem(at:stage.appendingPathComponent(f))}
- try run("StatsIntegrationProbe",["--live"]+(savant ? ["--savant"]:[]),in:stage)
+ try run("StatsIntegrationProbe",["--live"]+(savant ? ["--savant"]:[])+(state.stats == nil ? ["--retry-degraded"]:[]),in:stage)
  let full=fm.fileExists(atPath:stage.appendingPathComponent("statistics-snapshot.json").path)
  let partial=stage.appendingPathComponent("statistics-partial.json")
  if !full {guard !savant,let data=try? Data(contentsOf:partial),let obj=try? JSONSerialization.jsonObject(with:data) as? [String:Any],let warnings=obj["warnings"] as? [String],warnings==["Savant not requested"] else{throw NSError(domain:"Incomplete statistics; previous generation retained",code:1)}}
