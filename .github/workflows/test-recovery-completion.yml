@@ -1,0 +1,17 @@
+name: Test Baseball Central Recovery Completion
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recovery-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install YAML parser
+        run: python3 -m pip install PyYAML
+      - name: Test labour detection and recovery receipts
+        run: |
+          python3 test-labour-recovery.py
+          python3 test-recovery-completion.py
+          echo 'PASS isolated recovery completion suite'
