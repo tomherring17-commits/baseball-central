@@ -26,6 +26,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write
+    outputs:
+      recovery_commit: ${{ steps.recovery_candidate.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
       - name: Restore previous data cache
@@ -109,6 +111,9 @@ jobs:
                       print('::warning::Lockout start unavailable; delayed signing exception disabled')
                   legacy.parent.mkdir(exist_ok=True)
                   shutil.copyfile(state, legacy)
+          if mode == 'recovery' and (temp/'baseball-backup'/'recovery-complete.json').is_file() and subprocess.run(['python3','recovery-completion.py','check',str(temp/'baseball-backup')]).returncode == 0 and state.read_bytes() == durable.read_bytes():
+              mode = 'normal'
+              print('RECOVERY RECEIPT VERIFIED: normal operation')
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               env.write('BC_LABOUR_MODE='+mode+'\n')
               env.write('BC_LOCKOUT_DAY='+lockout_day+'\n')
@@ -249,6 +254,12 @@ jobs:
           fi
           echo 'Persistent backup saved'
 
+      - name: Select recovery completion candidate
+        id: recovery_candidate
+        if: env.BC_LABOUR_MODE == 'recovery'
+        run: |
+          echo "commit=$(git -C "$RUNNER_TEMP/baseball-backup" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Preserve verified data cache
         uses: actions/cache/save@v4
         with:
@@ -261,6 +272,8 @@ jobs:
 
   deploy:
     needs: refresh
+    outputs:
+      deployment_id: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
@@ -269,3 +282,30 @@ jobs:
       - name: Deploy validated feed
         id: deployment
         uses: actions/deploy-pages@v4
+
+  complete-recovery:
+    needs: [refresh, deploy]
+    if: needs.refresh.outputs.recovery_commit != '' && needs.deploy.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record successful recovery deployment
+        env:
+          EXPECTED_COMMIT: ${{ needs.refresh.outputs.recovery_commit }}
+          DEPLOYMENT_URL: ${{ needs.deploy.outputs.deployment_id }}
+        run: |
+          git fetch origin persistent-data
+          git worktree add --detach "$RUNNER_TEMP/recovery-backup" FETCH_HEAD
+          actual=$(git -C "$RUNNER_TEMP/recovery-backup" rev-parse HEAD)
+          test "$actual" = "$EXPECTED_COMMIT"
+          test -n "$DEPLOYMENT_URL"
+          if ! python3 recovery-completion.py record "$RUNNER_TEMP/recovery-backup" "$actual" "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"; then
+            echo 'RECOVERY RETAINED: completion criteria not satisfied'
+            exit 0
+          fi
+          cd "$RUNNER_TEMP/recovery-backup"
+          git add -f recovery-complete.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Record verified recovery deployment'
+          git push origin HEAD:refs/heads/persistent-data
