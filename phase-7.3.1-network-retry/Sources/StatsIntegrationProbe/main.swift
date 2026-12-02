@@ -1,0 +1,64 @@
+import NetworkRetry
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+struct ProbeError: Error, CustomStringConvertible { let description: String; init(_ s: String) { description = s } }
+// CSV parser supports quoted commas, escaped quotes, CRLF and embedded newlines.
+func csv(_ input: String) throws -> [[String]] {
+ let chars = Array(input.replacingOccurrences(of: "\u{FEFF}", with: "")); var rows: [[String]] = []; var row: [String] = []; var field = ""; var quoted = false; var i = 0
+ while i < chars.count {
+  let c = chars[i]
+  if c == "\"" { if quoted && i+1 < chars.count && chars[i+1] == "\"" { field.append(c); i += 1 } else { quoted.toggle() } }
+  else if !quoted && c == "," { row.append(field); field = "" }
+  else if !quoted && (c == "\n" || c == "\r\n" || c == "\r") { row.append(field); if row.contains(where: {!$0.isEmpty}) { rows.append(row) }; row = []; field = "" }
+  else { field.append(c) }; i += 1
+ }
+ guard !quoted else { throw ProbeError("Unclosed CSV quote") }; if !field.isEmpty || !row.isEmpty { row.append(field); rows.append(row) }; return rows
+}
+struct Feed { let name: String; let path: String; let query: [String:String]; let metrics: [String] }
+struct Member: Codable {let id:Int;let name:String;let team:Int;let pending:Bool}
+struct Roster: Codable {let updated:Date;let projected:[Int:Member]}
+struct MetricRow: Codable {let player:Int;let season:Int;let source:String;let group:String;let position:String?;let metrics:[String:Double]}
+struct Profile: Codable {let member:Member;let rows:[MetricRow]}
+struct Output: Codable {let updated:Date;let rosterUpdated:Date;let seasons:[Int];let profiles:[Int:Profile];let warnings:[String]}
+typealias Obj = [String:Any]
+func numeric(_ v:Any)->Double? {let n = (v as? NSNumber)?.doubleValue ?? (v as? String).flatMap(Double.init);return n.flatMap{$0.isFinite ? $0:nil}}
+func mlbRows(_ obj:Obj,_ year:Int,_ group:String)->[MetricRow] {
+ (obj["stats"] as? [Obj] ?? []).flatMap{$0["splits"] as? [Obj] ?? []}.compactMap {r in
+ guard let id=(r["player"] as? Obj)?["id"] as? Int,let stats=r["stat"] as? Obj else{return nil}
+ var metrics=stats.compactMapValues(numeric)
+ if group == "pitching" || group == "fielding" {let key=group == "pitching" ? "inningsPitched":"innings";if let ip=stats[key] as? String {let parts=ip.split(separator:".");if let whole=parts.first.flatMap({Int($0)}),parts.count<=2 {let fraction=parts.count==2 ? Int(parts[1]) : 0;if let f=fraction,(0...2).contains(f){metrics["inningsOuts"]=Double(whole*3+f)}}};metrics.removeValue(forKey:key)}
+ return MetricRow(player:id,season:year,source:"MLB",group:group,position:(r["position"] as? Obj)?["abbreviation"] as? String,metrics:metrics)
+ }
+}
+func savantRows(_ body:String,_ year:Int,_ group:String)throws->[MetricRow] {
+ let rows=try csv(body);guard let h=rows.first,let idx=h.firstIndex(of:"player_id") else{throw ProbeError("Missing player_id")}
+ return rows.dropFirst().compactMap{r in guard r.count==h.count,let id=Int(r[idx]) else{return nil};var m:[String:Double]=[:];for (k,v) in zip(h,r) where !["player_id","year","team_id"].contains(k) {if let n=Double(v),n.isFinite{m[k]=n}};return MetricRow(player:id,season:year,source:"Savant",group:group,position:h.firstIndex(of:"primary_pos_formatted").map{r[$0]},metrics:m)}
+}
+func get(_ url:URL) async throws -> Data {var req=URLRequest(url:url);req.timeoutInterval=35;let(d,r)=try await NetworkRetry.data(for:req);guard (r as? HTTPURLResponse)?.statusCode==200 else{throw ProbeError("HTTP failure")};return d}
+func endpoint(_ base:String,_ q:[String:String])->URL {var c=URLComponents(string:base)!;c.queryItems=q.sorted{$0.key<$1.key}.map{URLQueryItem(name:$0.key,value:$0.value)};return c.url!}
+let fixture=mlbRows(["stats":[["splits":[["player":["id":7],"stat":["era":"3.20","inningsPitched":"12.2","whip":"--","wins":0]]]]]],2026,"pitching")
+precondition(fixture.count==1 && fixture[0].metrics["inningsOuts"]==38 && fixture[0].metrics["whip"]==nil && fixture[0].metrics["wins"]==0)
+let sample=try savantRows("player_id,est_woba,year\n7,.350,2026\n8,,2026",2026,"expected hitting")
+precondition(sample.count==2 && sample[1].metrics["est_woba"]==nil)
+let member=Member(id:7,name:"Fixture",team:136,pending:true);let profile=Profile(member:member,rows:fixture+sample.filter{$0.player==member.id});precondition(profile.rows.count==2 && profile.member.team==136)
+print("PASS player-ID joins, missing vs zero, innings conversion and CSV fixtures")
+if !CommandLine.arguments.contains("--live") {print("Run --live after RosterProbe --live; optionally --savant where permitted.");exit(0)}
+do {
+ let roster=try JSONDecoder().decode(Roster.self,from:Data(contentsOf:URL(fileURLWithPath:"roster-snapshot.json")))
+ var cal=Calendar(identifier:.gregorian);cal.timeZone=TimeZone(identifier:"America/New_York")!;let now=Date();let year=cal.component(.year,from:now)-(cal.component(.month,from:now)<3 ? 1:0);let seasons=Array((year-2)...year)
+ var all:[MetricRow]=[];var warnings:[String]=[]
+ for y in seasons {for group in ["hitting","pitching","fielding"] {do {
+ let url=endpoint("https://statsapi.mlb.com/api/v1/stats",["stats":"season","group":group,"season":String(y),"sportIds":"1","playerPool":"ALL","limit":"10000"])
+ let obj=try JSONSerialization.jsonObject(with:await get(url)) as? Obj ?? [:];let rows=mlbRows(obj,y,group);guard !rows.isEmpty else{throw ProbeError("No rows")};all += rows;print("PASS MLB \(y) \(group): \(rows.count) rows")
+ }catch{warnings.append("MLB \(y) \(group): \(error)")}}}
+ if CommandLine.arguments.contains("--savant") {for y in seasons {let feeds=[Feed(name:"expected hitting",path:"expected_statistics",query:["type":"batter","filter":"","min":"1"],metrics:[]),Feed(name:"expected pitching",path:"expected_statistics",query:["type":"pitcher","filter":"","min":"1"],metrics:[]),Feed(name:"hitter contact",path:"statcast",query:["type":"batter","min":"1"],metrics:[]),Feed(name:"pitcher contact",path:"statcast",query:["type":"pitcher","min":"1"],metrics:[]),Feed(name:"OAA",path:"outs_above_average",query:["type":"Fielder","startYear":String(y),"endYear":String(y),"split":"yes","team":"","range":"year","min":"q","pos":""],metrics:[]),Feed(name:"sprint",path:"sprint_speed",query:["min":"10","position":"","team":""],metrics:[])]
+ for f in feeds {do{var q=f.query;q["year"]=String(y);q["csv"]="true";let d=try await get(endpoint("https://baseballsavant.mlb.com/leaderboard/"+f.path,q));let rows=try savantRows(String(decoding:d,as:UTF8.self),y,f.name);guard !rows.isEmpty else{throw ProbeError("No rows")};all += rows;print("PASS Savant \(y) \(f.name): \(rows.count) rows")}catch{warnings.append("Savant \(y) \(f.name): \(error)")}}}} else {warnings.append("Savant not requested")}
+ let grouped=Dictionary(grouping:all,by:{$0.player});let profiles=roster.projected.mapValues{Profile(member:$0,rows:grouped[$0.id] ?? [])};let covered=profiles.values.filter{!$0.rows.isEmpty}.count
+ print("COVERAGE \(covered)/\(profiles.count) projected players; \(profiles.count-covered) without statistics")
+ for w in warnings{print("REVIEW \(w)")}
+ guard covered>0 else{throw ProbeError("No joined statistics")}
+ let out=Output(updated:Date(),rosterUpdated:roster.updated,seasons:seasons,profiles:profiles,warnings:warnings)
+ let path=warnings.isEmpty ? "statistics-snapshot.json":"statistics-partial.json";try JSONEncoder().encode(out).write(to:URL(fileURLWithPath:path),options:.atomic);print("Saved \(path)")
+}catch{print("FAIL \(error)");exit(1)}
