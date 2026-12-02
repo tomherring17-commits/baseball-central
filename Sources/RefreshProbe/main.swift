@@ -33,14 +33,16 @@ func refresh() throws {
  if let old=current(root){for f in files where fm.fileExists(atPath:old.appendingPathComponent(f).path){try fm.copyItem(at:old.appendingPathComponent(f),to:stage.appendingPathComponent(f))}}
  let stateURL=stage.appendingPathComponent("refresh-state.json");var state=(try? JSONDecoder().decode(State.self,from:Data(contentsOf:stateURL))) ?? State()
  let external=args.contains("--external"),savant=args.contains("--savant"),mode=savant ? "savant":"mlb"
- let extDue=external && due(state.external,900);let rosterDue=extDue || due(state.roster,300);let statsDue=due(state.stats,savant ? 86400:3600) || state.statsMode != mode
+ let forceRecovery=ProcessInfo.processInfo.environment["BC_LABOUR_MODE"] == "recovery"
+ if forceRecovery {print("RECOVERY REFRESH: bypass roster, transaction and active statistics schedules")}
+ let extDue=external && (forceRecovery || due(state.external,900));let rosterDue=forceRecovery || extDue || due(state.roster,300);let statsDue=forceRecovery || due(state.stats,savant ? 86400:3600) || state.statsMode != mode
  if !rosterDue && !statsDue {print("Cache fresh; no requests");return}
  if extDue {try run("LiveVerificationProbe",["--live","--team-releases"],in:stage);state.external=Date()}
  if rosterDue {try run("RosterProbe",["--live"],in:stage);state.roster=Date()}
  // Statistics profiles are tied to the roster generation. Rebuild when roster changes, using existing probe.
  if statsDue || rosterDue {
  for f in ["statistics-snapshot.json","statistics-partial.json"] {try? fm.removeItem(at:stage.appendingPathComponent(f))}
- try run("StatsIntegrationProbe",["--live"]+(savant ? ["--savant"]:[])+(state.stats == nil ? ["--retry-degraded"]:[]),in:stage)
+ try run("StatsIntegrationProbe",["--live"]+(savant ? ["--savant"]:[])+(forceRecovery || state.stats == nil ? ["--retry-degraded"]:[]),in:stage)
  let full=fm.fileExists(atPath:stage.appendingPathComponent("statistics-snapshot.json").path)
  let partial=stage.appendingPathComponent("statistics-partial.json")
  if !full {guard !savant,let data=try? Data(contentsOf:partial),let obj=try? JSONSerialization.jsonObject(with:data) as? [String:Any],let warnings=obj["warnings"] as? [String],warnings==["Savant not requested"] else{throw NSError(domain:"Incomplete statistics; previous generation retained",code:1)}}

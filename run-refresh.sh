@@ -27,7 +27,7 @@ if [[ -d "$source_dir/platoon-cache" ]]; then cp -R "$source_dir/platoon-cache" 
 cd "$stage"
 "$bin/RefreshProbe" --live "$@"
 # Reuse injury evidence only when roster membership and availability are unchanged.
-if python3 - "$source_dir" "$stage" <<'PYCODE'
+if [[ "${BC_LABOUR_MODE:-unknown}" != recovery ]] && python3 - "$source_dir" "$stage" <<'PYCODE'
 import json, pathlib, sys, datetime
 from zoneinfo import ZoneInfo
 old, new = map(pathlib.Path, sys.argv[1:])
@@ -50,11 +50,12 @@ then
   echo 'INJURY CACHE HIT: reuse evidence and rebuild current roster rows'
   "$bin/InjuryProbe" --reuse
 else
-  echo 'INJURY CACHE REFRESH: missing, expired or roster changed'
+  echo 'INJURY CACHE REFRESH: recovery, missing, expired or roster changed'
   "$bin/InjuryProbe" --live
 fi
+if [[ "${BC_LABOUR_MODE:-unknown}" == recovery ]]; then echo "RECOVERY REFRESH: force injury and prospect downloads"; fi
 # Only reuse prospect evidence if the full roster membership and availability match.
-if python3 - "$source_dir" "$stage" <<'PYPROSPECT'
+if [[ "${BC_LABOUR_MODE:-unknown}" != recovery ]] && python3 - "$source_dir" "$stage" <<'PYPROSPECT'
 import json, pathlib, sys
 old, new = map(pathlib.Path, sys.argv[1:])
 def roster(root):
