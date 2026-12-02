@@ -154,6 +154,15 @@ func unresolvedPending(_ previous:Snapshot, _ projected:[Int:Member], _ history:
   return true
  }.map(\.id).sorted()
 }
+// Recovery must revisit older outstanding agreements, not just the rolling 90-day window.
+func recoveryWindows(start: String, end: String, lockoutDay: String?, pendingDays: [String]) -> [(String,String)] {
+ let f=DateFormatter(); f.locale=Locale(identifier:"en_US_POSIX"); f.timeZone=TimeZone(secondsFromGMT:0); f.dateFormat="yyyy-MM-dd"; f.isLenient=false
+ let candidates=([start]+(lockoutDay.map{[$0]} ?? [])+pendingDays).filter{d in f.date(from:d).map{f.string(from:$0)==d} ?? false}
+ guard let first=candidates.min(), var cursor=f.date(from:first), let last=f.date(from:end), cursor<=last else {return []}
+ var windows:[(String,String)]=[]
+ while cursor<=last {let stop=min(last,cursor.addingTimeInterval(89*86400));windows.append((f.string(from:cursor),f.string(from:stop)));cursor=stop.addingTimeInterval(86400)}
+ return windows
+}
 func fetch<T:Decodable>(_ path:String,_ query:[String:String]) async throws -> T {var c=URLComponents(string:"https://statsapi.mlb.com/api/v1/"+path)!;c.queryItems=query.map{URLQueryItem(name:$0.key,value:$0.value)};var r=URLRequest(url:c.url!);r.timeoutInterval=25;let (d,res)=try await NetworkRetry.data(for:r);guard (res as? HTTPURLResponse)?.statusCode==200 else {throw URLError(.badServerResponse)};return try JSONDecoder().decode(T.self,from:d)}
 func fixture(_ status:String,_ authority:String,_ to:Int=2)->Evidence {Evidence(player:10,from:1,to:to,dealDate:"2026-11-29",observed:"2026-11-30",status:status,authority:authority,level:"major",source:"fixture")}
 let base=[10:Member(id:10,name:"Sample",team:1,position:"SS",availability:"active",pending:false)]
@@ -218,6 +227,10 @@ precondition(unresolvedPending(pendingFixture,b.1,[p,c],[],[1,2]).isEmpty)
 precondition(unresolvedPending(pendingFixture,b.1,[p],[],[1,2]) == [10])
 precondition(unresolvedPending(pendingFixture,b.1,[p],[transfer],[1,2]).isEmpty)
 print("PASS pending agreement preservation fixtures")
+let windows=recoveryWindows(start:"2027-03-01",end:"2027-04-01",lockoutDay:"2026-12-02",pendingDays:["2026-11-29"])
+precondition(windows.count == 2 && windows.first?.0 == "2026-11-29" && windows.first?.1 == "2027-02-26" && windows.last?.0 == "2027-02-27" && windows.last?.1 == "2027-04-01")
+precondition(recoveryWindows(start:"2027-03-01",end:"2027-04-01",lockoutDay:nil,pendingDays:["invalid"]).count == 1)
+print("PASS recovery transaction window fixtures")
 func rosterMode(_ value:String?) -> String {
  switch value {case "normal": return "normal"; case "lockout": return "lockout"; case "recovery": return "recovery"; default: return "unknown"}
 }
@@ -245,8 +258,19 @@ do {
  for id in Set(history.map(\.player)) where baseline[id]==nil {struct People:Decodable {let people:[Person]};do {let people:People=try await fetch("people/\(id)",[:]);names[id]=people.people.first(where:{$0.id==id})?.fullName}catch {warnings.append("Identity fetch failed \(id)")}}
  let fmt=DateFormatter();fmt.locale=Locale(identifier:"en_US_POSIX");fmt.timeZone=TimeZone(identifier:"America/New_York");fmt.dateFormat="yyyy-MM-dd"
  let today=Date();let start=fmt.string(from:today.addingTimeInterval(-90*86400))
- let moves:Moves=try await fetch("transactions",["sportId":"1","startDate":start,"endDate":fmt.string(from:today)])
- print("MLB reconciliation window: \(start) through \(fmt.string(from:today)); \(moves.transactions.count) records")
+ let end=fmt.string(from:today)
+ let pendingIDs=Set(previousSnapshot?.projected.values.filter{$0.pending}.map(\.id) ?? [])
+ let pendingDays=history.filter{pendingIDs.contains($0.player) && $0.status == "pending"}.map(\.dealDate)
+ let windows=mode == "recovery" ? recoveryWindows(start:start,end:end,lockoutDay:lockoutDay,pendingDays:pendingDays) : [(start,end)]
+ guard !windows.isEmpty else {throw URLError(.cannotParseResponse)}
+ var allMoves:[Int:Move]=[:]
+ for (first,last) in windows {
+  let batch:Moves=try await fetch("transactions",["sportId":"1","startDate":first,"endDate":last])
+  for move in batch.transactions {allMoves[move.id]=move}
+  if mode == "recovery" {print("RECOVERY TRANSACTION WINDOW: \(first) through \(last); \(batch.transactions.count) records")}
+ }
+ let moves=Moves(transactions:Array(allMoves.values))
+ print("MLB reconciliation window: \(windows.first!.0) through \(fmt.string(from:today)); \(moves.transactions.count) records")
  if FileManager.default.fileExists(atPath:cache.path) {
   let previous=try JSONDecoder().decode(Snapshot.self,from:Data(contentsOf:cache))
   let missing=unexplainedChanges(previous,baseline,moves.transactions,Set(clubs.teams.map(\.id)),since:fmt.string(from:previous.updated))
