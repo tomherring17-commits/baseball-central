@@ -1,0 +1,234 @@
+NO BACKUP optimal San Francisco Giants 1B; alternatives: Bryce Eldridge, Casey Schmitt
+  Bryce Eldridge primary=DH rank=41.8 status=historicalInjury
+    MLB 2025 level=MLB gamesPlayed=4.0 gamesStarted=3.0 inningsOuts=102.0
+    MLB 2026 level=MLB gamesPlayed=41.0 gamesStarted=39.0 inningsOuts=1016.0
+    MiLB 2024 level=11 gamesPlayed=7.0 gamesStarted=7.0 innings=62.0
+    MiLB 2024 level=12 gamesPlayed=8.0 gamesStarted=8.0 innings=72.0
+    MiLB 2024 level=13 gamesPlayed=44.0 gamesStarted=44.0 innings=383.0
+    MiLB 2024 level=14 gamesPlayed=41.0 gamesStarted=41.0 innings=355.0
+    MiLB 2025 level=11 gamesPlayed=66.0 gamesStarted=66.0 innings=570.0
+    MiLB 2025 level=12 gamesPlayed=24.0 gamesStarted=24.0 innings=204.1
+    MiLB 2026 level=11 gamesPlayed=25.0 gamesStarted=25.0 innings=205.2
+  Casey Schmitt primary=LF rank=37.6 status=historicalInjury
+    MLB 2025 level=MLB gamesPlayed=18.0 gamesStarted=12.0 inningsOuts=360.0
+    MLB 2026 level=MLB gamesPlayed=16.0 gamesStarted=12.0 inningsOuts=347.0
+    MiLB 2025 level=11 gamesPlayed=3.0 gamesStarted=3.0 innings=19.0
+  Daniel Susac primary=C rank=none status=no candidate
+    MiLB 2024 level=12 gamesPlayed=1.0 gamesStarted=1.0 innings=7.0
+  Jesus Rodriguez primary=C rank=none status=no candidate
+    MiLB 2024 level=12 gamesPlayed=5.0 gamesStarted=5.0 innings=33.0
+  Rafael Devers primary=1B rank=67.7 status=historicalInjury
+    MLB 2025 level=MLB gamesPlayed=28.0 gamesStarted=28.0 inningsOuts=747.0
+    MLB 2026 level=MLB gamesPlayed=100.0 gamesStarted=100.0 inningsOuts=2624.0
+NO BACKUP optimal San Francisco Giants SS; alternatives: Casey Schmitt, Marcelo Mayer
+  Casey Schmitt primary=LF rank=34.6 status=historicalInjury
+    MLB 2024 level=MLB gamesPlayed=10.0 gamesStarted=10.0 inningsOuts=262.0
+    MLB 2025 level=MLB gamesPlayed=1.0 gamesStarted=1.0 inningsOuts=27.0
+    MLB 2026 level=MLB gamesPlayed=7.0 gamesStarted=3.0 inningsOuts=105.0
+    MiLB 2024 level=11 gamesPlayed=10.0 gamesStarted=10.0 innings=87.0
+  Marcelo Mayer primary=2B rank=26.0 status=active
+    MLB 2025 level=MLB gamesPlayed=2.0 gamesStarted=0.0 inningsOuts=9.0
+    MLB 2026 level=MLB gamesPlayed=24.0 gamesStarted=20.0 inningsOuts=537.0
+    MiLB 2024 level=12 gamesPlayed=66.0 gamesStarted=65.0 innings=543.0
+    MiLB 2025 level=11 gamesPlayed=29.0 gamesStarted=28.0 innings=237.0
+  Willy Adames primary=SS rank=69.8 status=historicalInjury
+    MLB 2024 level=MLB gamesPlayed=161.0 gamesStarted=161.0 inningsOuts=4219.0
+    MLB 2025 level=MLB gamesPlayed=158.0 gamesStarted=158.0 inningsOuts=4169.0
+    MLB 2026 level=MLB gamesPlayed=121.0 gamesStarted=121.0 inningsOuts=3139.0
+NO BACKUP optimal Atlanta Braves 1B; alternatives: Mauricio Dubón
+  Brett Wisely primary=2B rank=none status=no candidate
+    MLB 2024 level=MLB gamesPlayed=1.0 gamesStarted=0.0 inningsOuts=6.0
+    MiLB 2026 level=11 gamesPlayed=1.0 gamesStarted=0.0 innings=1.0
+  Jurickson Profar primary=LF rank=none status=no candidate
+    MLB 2024 level=MLB gamesPlayed=2.0 gamesStarted=2.0 inningsOuts=54.0
+  Matt Olson primary=1B rank=77.1 status=active
+    MLB 2024 level=MLB gamesPlayed=162.0 gamesStarted=162.0 inningsOuts=4330.0
+    MLB 2025 level=MLB gamesPlayed=162.0 gamesStarted=162.0 inningsOuts=4287.0
+    MLB 2026 level=MLB gamesPlayed=162.0 gamesStarted=162.0 inningsOuts=4272.0
+  Mauricio Dubón primary=LF rank=31.8 status=active
+    MLB 2024 level=MLB gamesPlayed=20.0 gamesStarted=9.0 inningsOuts=279.0
+    MLB 2025 level=MLB gamesPlayed=4.0 gamesStarted=1.0 inningsOuts=39.0
+NO BACKUP optimal Milwaukee Brewers 1B; alternatives: Luke Adams
+  Andrew Vaughn primary=1B rank=65.5 status=historicalInjury
+    MLB 2024 level=MLB gamesPlayed=122.0 gamesStarted=121.0 inningsOuts=3178.0
+    MLB 2025 level=MLB gamesPlayed=95.0 gamesStarted=89.0 inningsOuts=2304.0
+    MLB 2026 level=MLB gamesPlayed=75.0 gamesStarted=68.0 inningsOuts=1641.0
+    MiLB 2025 level=11 gamesPlayed=20.0 gamesStarted=20.0 innings=174.2
+    MiLB 2026 level=11 gamesPlayed=3.0 gamesStarted=3.0 innings=21.0
+  Bo Naylor primary=C rank=none status=no candidate
+    MLB 2026 level=MLB gamesPlayed=1.0 gamesStarted=0.0 inningsOuts=6.0
+  Brandon Lockridge primary=LF rank=none status=no candidate
+    MLB 2026 level=MLB gamesPlayed=1.0 gamesStarted=0.0 inningsOuts=3.0
+  Joey Ortiz primary=SS rank=none status=no candidate
+    MLB 2026 level=MLB gamesPlayed=1.0 gamesStarted=0.0 inningsOuts=6.0
+  Luke Adams primary=3B rank=51.5 status=active
+    MiLB 2024 level=13 gamesPlayed=20.0 gamesStarted=20.0 innings=164.0
+    MiLB 2025 level=12 gamesPlayed=39.0 gamesStarted=39.0 innings=333.2
+    MiLB 2025 level=13 gamesPlayed=7.0 gamesStarted=7.0 innings=62.0
+    MiLB 2026 level=11 gamesPlayed=35.0 gamesStarted=35.0 innings=301.0
+  Sal Frelick primary=RF rank=none status=no candidate
+    MLB 2025 level=MLB gamesPlayed=1.0 gamesStarted=0.0 inningsOuts=3.0
+  William Contreras primary=C rank=none status=no candidate
+    MLB 2025 level=MLB gamesPlayed=1.0 gamesStarted=0.0 inningsOuts=3.0
+NO BACKUP optimal Arizona Diamondbacks RF; alternatives: Lars Nootbaar
+  Corbin Carroll primary=RF rank=79.5 status=active
+    MLB 2024 level=MLB gamesPlayed=78.0 gamesStarted=71.0 inningsOuts=1935.0
+    MLB 2025 level=MLB gamesPlayed=137.0 gamesStarted=132.0 inningsOuts=3568.0
+    MLB 2026 level=MLB gamesPlayed=152.0 gamesStarted=152.0 inningsOuts=3943.0
+  Druw Jones primary=CF rank=none status=no candidate
+    MiLB 2025 level=13 gamesPlayed=20.0 gamesStarted=20.0 innings=177.1
+    MiLB 2026 level=12 gamesPlayed=4.0 gamesStarted=4.0 innings=31.0
+  Lars Nootbaar primary=LF rank=38.8 status=active
+    MLB 2024 level=MLB gamesPlayed=74.0 gamesStarted=57.0 inningsOuts=1536.0
+    MLB 2025 level=MLB gamesPlayed=23.0 gamesStarted=23.0 inningsOuts=594.0
+    MLB 2026 level=MLB gamesPlayed=10.0 gamesStarted=7.0 inningsOuts=208.0
+    MiLB 2024 level=11 gamesPlayed=1.0 gamesStarted=1.0 innings=7.0
+    MiLB 2024 level=12 gamesPlayed=5.0 gamesStarted=5.0 innings=35.0
+    MiLB 2025 level=12 gamesPlayed=2.0 gamesStarted=2.0 innings=16.0
+  Ryan Waldschmidt primary=CF rank=none status=no candidate
+    MiLB 2024 level=14 gamesPlayed=2.0 gamesStarted=2.0 innings=17.0
+    MiLB 2025 level=12 gamesPlayed=8.0 gamesStarted=8.0 innings=73.0
+    MiLB 2025 level=13 gamesPlayed=12.0 gamesStarted=11.0 innings=97.0
+  Tommy Troy primary=LF rank=none status=no candidate
+    MiLB 2026 level=11 gamesPlayed=3.0 gamesStarted=3.0 innings=26.0
+NO BACKUP optimal Chicago Cubs 1B; alternatives: BJ Murray Jr.
+  BJ Murray Jr. primary=3B rank=28.6 status=active
+    MLB 2026 level=MLB gamesPlayed=4.0 gamesStarted=1.0 inningsOuts=27.0
+    MiLB 2024 level=11 gamesPlayed=11.0 gamesStarted=11.0 innings=91.0
+    MiLB 2024 level=12 gamesPlayed=4.0 gamesStarted=4.0 innings=35.0
+    MiLB 2025 level=12 gamesPlayed=57.0 gamesStarted=55.0 innings=466.2
+    MiLB 2026 level=11 gamesPlayed=43.0 gamesStarted=42.0 innings=373.2
+  Kevin Alcántara primary=DH rank=none status=no candidate
+    MiLB 2026 level=11 gamesPlayed=7.0 gamesStarted=7.0 innings=59.0
+  Matt Shaw primary=RF rank=none status=no candidate
+    MLB 2026 level=MLB gamesPlayed=2.0 gamesStarted=1.0 inningsOuts=30.0
+    MiLB 2026 level=11 gamesPlayed=1.0 gamesStarted=1.0 innings=7.0
+  Michael Busch primary=1B rank=76.3 status=active
+    MLB 2024 level=MLB gamesPlayed=142.0 gamesStarted=130.0 inningsOuts=3397.0
+    MLB 2025 level=MLB gamesPlayed=151.0 gamesStarted=131.0 inningsOuts=3555.0
+    MLB 2026 level=MLB gamesPlayed=160.0 gamesStarted=158.0 inningsOuts=4197.0
+  Miguel Amaya primary=C rank=none status=no candidate
+    MLB 2026 level=MLB gamesPlayed=1.0 gamesStarted=0.0 inningsOuts=6.0
+  Pedro Ramírez primary=2B rank=none status=no candidate
+    MLB 2026 level=MLB gamesPlayed=4.0 gamesStarted=1.0 inningsOuts=39.0
+NO BACKUP optimal Chicago Cubs SS; alternatives: Nico Hoerner, Matt Shaw
+  Dansby Swanson primary=SS rank=69.7 status=historicalInjury
+    MLB 2024 level=MLB gamesPlayed=148.0 gamesStarted=146.0 inningsOuts=3820.0
+    MLB 2025 level=MLB gamesPlayed=159.0 gamesStarted=159.0 inningsOuts=4161.0
+    MLB 2026 level=MLB gamesPlayed=124.0 gamesStarted=124.0 inningsOuts=3263.0
+  Matt Shaw primary=RF rank=33.2 status=historicalInjury
+    MiLB 2024 level=11 gamesPlayed=5.0 gamesStarted=5.0 innings=37.0
+    MiLB 2024 level=12 gamesPlayed=19.0 gamesStarted=19.0 innings=167.0
+    MiLB 2026 level=11 gamesPlayed=1.0 gamesStarted=1.0 innings=7.0
+  Nico Hoerner primary=2B rank=45.3 status=active
+    MLB 2024 level=MLB gamesPlayed=10.0 gamesStarted=8.0 inningsOuts=219.0
+    MLB 2025 level=MLB gamesPlayed=8.0 gamesStarted=3.0 inningsOuts=111.0
+    MLB 2026 level=MLB gamesPlayed=44.0 gamesStarted=38.0 inningsOuts=1057.0
+NO BACKUP optimal Kansas City Royals C; alternatives: Carter Jensen
+  Carter Jensen primary=C rank=60.1 status=active
+    MLB 2025 level=MLB gamesPlayed=10.0 gamesStarted=7.0 inningsOuts=200.0
+    MLB 2026 level=MLB gamesPlayed=106.0 gamesStarted=97.0 inningsOuts=2604.0
+    MiLB 2024 level=12 gamesPlayed=26.0 gamesStarted=26.0 innings=226.1
+    MiLB 2024 level=13 gamesPlayed=47.0 gamesStarted=47.0 innings=406.0
+    MiLB 2025 level=11 gamesPlayed=33.0 gamesStarted=33.0 innings=274.0
+    MiLB 2025 level=12 gamesPlayed=44.0 gamesStarted=44.0 innings=393.0
+  Salvador Perez primary=C rank=66.8 status=active
+    MLB 2024 level=MLB gamesPlayed=91.0 gamesStarted=90.0 inningsOuts=2295.0
+    MLB 2025 level=MLB gamesPlayed=92.0 gamesStarted=89.0 inningsOuts=2285.0
+    MLB 2026 level=MLB gamesPlayed=44.0 gamesStarted=44.0 inningsOuts=1132.0
+NO BACKUP optimal Kansas City Royals 1B; alternatives: Alec Bohm, Salvador Perez, Jac Caglianone
+  Alec Bohm primary=3B rank=48.8 status=active
+    MLB 2024 level=MLB gamesPlayed=15.0 gamesStarted=11.0 inningsOuts=322.0
+    MLB 2025 level=MLB gamesPlayed=13.0 gamesStarted=12.0 inningsOuts=344.0
+    MLB 2026 level=MLB gamesPlayed=50.0 gamesStarted=47.0 inningsOuts=1274.0
+  Jac Caglianone primary=RF rank=42.6 status=active
+    MLB 2025 level=MLB gamesPlayed=10.0 gamesStarted=1.0 inningsOuts=75.0
+    MLB 2026 level=MLB gamesPlayed=39.0 gamesStarted=30.0 inningsOuts=823.0
+    MiLB 2024 level=13 gamesPlayed=23.0 gamesStarted=23.0 innings=201.0
+    MiLB 2025 level=11 gamesPlayed=7.0 gamesStarted=7.0 innings=59.0
+    MiLB 2025 level=12 gamesPlayed=29.0 gamesStarted=29.0 innings=256.0
+  Nick Loftin primary=3B rank=none status=no candidate
+    MLB 2024 level=MLB gamesPlayed=7.0 gamesStarted=2.0 inningsOuts=67.0
+    MLB 2025 level=MLB gamesPlayed=5.0 gamesStarted=0.0 inningsOuts=47.0
+    MLB 2026 level=MLB gamesPlayed=2.0 gamesStarted=0.0 inningsOuts=18.0
+    MiLB 2024 level=11 gamesPlayed=5.0 gamesStarted=5.0 innings=40.0
+    MiLB 2025 level=11 gamesPlayed=3.0 gamesStarted=3.0 innings=25.0
+    MiLB 2026 level=11 gamesPlayed=2.0 gamesStarted=2.0 innings=16.0
+  Salvador Perez primary=C rank=46.9 status=active
+    MLB 2024 level=MLB gamesPlayed=49.0 gamesStarted=44.0 inningsOuts=1177.0
+    MLB 2025 level=MLB gamesPlayed=30.0 gamesStarted=28.0 inningsOuts=755.0
+    MLB 2026 level=MLB gamesPlayed=25.0 gamesStarted=24.0 inningsOuts=603.0
+  Vinnie Pasquantino primary=1B rank=71.1 status=historicalInjury
+    MLB 2024 level=MLB gamesPlayed=103.0 gamesStarted=103.0 inningsOuts=2679.0
+    MLB 2025 level=MLB gamesPlayed=126.0 gamesStarted=126.0 inningsOuts=3253.0
+    MLB 2026 level=MLB gamesPlayed=108.0 gamesStarted=108.0 inningsOuts=2829.0
+    MiLB 2026 level=11 gamesPlayed=5.0 gamesStarted=5.0 innings=39.0
+NO BACKUP optimal Washington Nationals SS; alternatives: Nasim Nuñez
+  Brady House primary=3B rank=none status=no candidate
+    MiLB 2024 level=12 gamesPlayed=1.0 gamesStarted=1.0 innings=4.0
+  CJ Abrams primary=SS rank=75.0 status=active
+    MLB 2024 level=MLB gamesPlayed=136.0 gamesStarted=135.0 inningsOuts=3512.0
+    MLB 2025 level=MLB gamesPlayed=142.0 gamesStarted=141.0 inningsOuts=3673.0
+    MLB 2026 level=MLB gamesPlayed=132.0 gamesStarted=127.0 inningsOuts=3354.0
+    MiLB 2025 level=12 gamesPlayed=2.0 gamesStarted=2.0 innings=15.0
+  Nasim Nuñez primary=2B rank=38.9 status=active
+    MLB 2024 level=MLB gamesPlayed=33.0 gamesStarted=21.0 inningsOuts=631.0
+    MLB 2025 level=MLB gamesPlayed=19.0 gamesStarted=14.0 inningsOuts=384.0
+    MLB 2026 level=MLB gamesPlayed=44.0 gamesStarted=35.0 inningsOuts=957.0
+    MiLB 2025 level=11 gamesPlayed=58.0 gamesStarted=57.0 innings=494.1
+COVERAGE optimal: 270/270
+NO BACKUP mostLikely Atlanta Braves 1B; alternatives: Mauricio Dubón
+NO BACKUP mostLikely Arizona Diamondbacks RF; alternatives: Lars Nootbaar
+NO BACKUP mostLikely Chicago Cubs 1B; alternatives: BJ Murray Jr.
+NO BACKUP mostLikely Chicago Cubs SS; alternatives: Nico Hoerner, Matt Shaw
+NO BACKUP mostLikely Chicago Cubs LF; alternatives: Kevin Alcántara
+  BJ Murray Jr. primary=3B rank=35.2 status=active
+    MiLB 2026 level=11 gamesPlayed=11.0 gamesStarted=11.0 innings=96.0
+  James Triantos primary=2B rank=none status=no candidate
+    MiLB 2025 level=11 gamesPlayed=6.0 gamesStarted=6.0 innings=49.0
+    MiLB 2026 level=11 gamesPlayed=7.0 gamesStarted=6.0 innings=53.0
+  Kevin Alcántara primary=DH rank=29.3 status=active
+    MLB 2025 level=MLB gamesPlayed=2.0 gamesStarted=0.0 inningsOuts=21.0
+    MLB 2026 level=MLB gamesPlayed=6.0 gamesStarted=2.0 inningsOuts=63.0
+    MiLB 2024 level=11 gamesPlayed=3.0 gamesStarted=3.0 innings=28.0
+    MiLB 2024 level=12 gamesPlayed=2.0 gamesStarted=1.0 innings=9.2
+    MiLB 2025 level=11 gamesPlayed=24.0 gamesStarted=24.0 innings=199.0
+    MiLB 2026 level=11 gamesPlayed=11.0 gamesStarted=11.0 innings=91.0
+  Matt Shaw primary=RF rank=none status=no candidate
+    MLB 2026 level=MLB gamesPlayed=4.0 gamesStarted=1.0 inningsOuts=49.0
+    MiLB 2026 level=11 gamesPlayed=1.0 gamesStarted=1.0 innings=9.0
+  Pedro Ramírez primary=2B rank=none status=no candidate
+    MLB 2026 level=MLB gamesPlayed=1.0 gamesStarted=0.0 inningsOuts=3.0
+    MiLB 2024 level=13 gamesPlayed=4.0 gamesStarted=4.0 innings=37.0
+    MiLB 2026 level=11 gamesPlayed=1.0 gamesStarted=1.0 innings=7.0
+  Pete Crow-Armstrong primary=CF rank=none status=no candidate
+    MiLB 2024 level=11 gamesPlayed=1.0 gamesStarted=1.0 innings=9.0
+NO BACKUP mostLikely Chicago Cubs RF; alternatives: Kevin Alcántara
+  James Triantos primary=2B rank=none status=no candidate
+    MiLB 2026 level=11 gamesPlayed=1.0 gamesStarted=1.0 innings=9.0
+  Kevin Alcántara primary=DH rank=29.2 status=active
+    MLB 2024 level=MLB gamesPlayed=3.0 gamesStarted=3.0 inningsOuts=78.0
+    MLB 2025 level=MLB gamesPlayed=1.0 gamesStarted=0.0 inningsOuts=12.0
+    MLB 2026 level=MLB gamesPlayed=2.0 gamesStarted=2.0 inningsOuts=30.0
+    MiLB 2024 level=11 gamesPlayed=4.0 gamesStarted=4.0 innings=33.0
+    MiLB 2024 level=12 gamesPlayed=3.0 gamesStarted=3.0 innings=24.0
+    MiLB 2025 level=11 gamesPlayed=23.0 gamesStarted=23.0 innings=201.2
+    MiLB 2026 level=11 gamesPlayed=41.0 gamesStarted=41.0 innings=363.1
+  Matt Shaw primary=RF rank=36.4 status=historicalInjury
+    MLB 2026 level=MLB gamesPlayed=30.0 gamesStarted=23.0 inningsOuts=629.0
+NO BACKUP mostLikely Kansas City Royals C; alternatives: Salvador Perez
+NO BACKUP mostLikely Kansas City Royals 1B; alternatives: Alec Bohm, Salvador Perez, Jac Caglianone
+NO BACKUP mostLikely Washington Nationals SS; alternatives: Nasim Nuñez
+COVERAGE mostLikely: 270/270
+COVERAGE optimal-LHP: 270/270
+COVERAGE optimal-RHP: 270/270
+COVERAGE mostLikely-LHP: 270/270
+COVERAGE mostLikely-RHP: 270/270
+PLATOON WARNING: Transaction history only; missing events do not prove health. Outside-roster records are review candidates, not confirmed membership. No return-date forecasts or independent current IL feed.
+PLATOON WARNING: Heuristic scores; offseason medical readiness unverified; minor league evidence not calibrated
+PLATOON WARNING: Missing availability: 0
+PLATOON WARNING: Injury snapshot age hours: 0; prospect snapshot age hours: 0
+PLATOON WARNING: Partial coverage Toronto Blue Jays
+PLATOON WARNING: Partial coverage Baltimore Orioles
+PLATOON WARNING: Heuristic OPS split adjustments; no actual handedness-specific selection history; bulk endpoint completeness not independently verified
+VALIDATION: 0 structural errors; vacancies are diagnostic, not forced assignments
