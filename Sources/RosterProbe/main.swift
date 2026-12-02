@@ -92,7 +92,7 @@ func unexplainedAdditions(_ previous: Snapshot, _ baseline: [Int:Member], _ move
 }
 // Record official roster membership as confirmation of a pending team assignment.
 // Do not infer contract terms or cancellation from missing reports.
-func confirmRosterMembership(_ baseline:[Int:Member], _ history:[Evidence], _ moves:[Move], _ teams:Set<Int>, today:String) -> [Evidence] {
+func confirmRosterMembership(_ baseline:[Int:Member], _ history:[Evidence], _ moves:[Move], _ teams:Set<Int>, today:String, requireTransaction:Bool = false) -> [Evidence] {
  var result=history
  let groups=Dictionary(grouping:history.filter{$0.level == "major" && teams.contains($0.to) && !$0.source.isEmpty && $0.dealDate <= today},by:{$0.player})
  for (id,events) in groups {
@@ -100,11 +100,12 @@ func confirmRosterMembership(_ baseline:[Int:Member], _ history:[Evidence], _ mo
   let recent=events.filter{$0.dealDate == day}
   guard Set(recent.map(\.to)) == [member.team], !recent.contains(where:{$0.status == "cancelled" && $0.authority == "official"}), !recent.contains(where:{$0.status == "confirmed" && $0.authority == "official"}), recent.contains(where:{$0.status == "pending"}) else {continue}
   let relevant=moves.filter{$0.person?.id == id && ($0.date ?? "") >= day && membership($0,teams) != nil}
+  if requireTransaction && relevant.isEmpty {continue}
   if let latest=relevant.compactMap({$0.date.map{String($0.prefix(10))}}).max() {
    let outcomes=Set(relevant.filter{$0.date?.hasPrefix(latest) == true}.compactMap{membership($0,teams)})
    guard outcomes == ["team:\(member.team)"] else {continue}
   }
-  result.append(Evidence(player:id,from:nil,to:member.team,dealDate:day,observed:today,status:"confirmed",authority:"official",level:"major",source:"MLB 40-man roster membership (not contract terms)"))
+  result.append(Evidence(player:id,from:nil,to:member.team,dealDate:day,observed:today,status:"confirmed",authority:"official",level:"major",source:requireTransaction ? "MLB roster and matching membership transaction (not contract terms)" : "MLB 40-man roster membership (not contract terms)"))
  }
  return result
 }
@@ -124,6 +125,25 @@ func guarded(_ baseline:[Int:Member],_ history:[Evidence],_ moves:[Move],_ names
  }
  var result=reconcile(baseline,filtered,names,teams);result.2 += warnings
  return result
+}
+// Fail closed when a previously published pending assignment disappears without
+// a matching official resolution. Preserve the entire verified generation.
+func unresolvedPending(_ previous:Snapshot, _ projected:[Int:Member], _ history:[Evidence], _ moves:[Move], _ teams:Set<Int>) -> [Int] {
+ return previous.projected.values.filter { old in
+  guard old.pending else {return false}
+  if let current=projected[old.id], current.pending && current.team == old.team {return false}
+  let events=history.filter{$0.player == old.id && $0.to == old.team && $0.level == "major" && !$0.source.isEmpty}
+  guard let day=events.filter({$0.status == "pending"}).map(\.dealDate).max() else {return true}
+  let official=events.filter{$0.dealDate == day && $0.authority == "official" && $0.observed >= day && ["confirmed","cancelled"].contains($0.status) && $0.source != "MLB 40-man roster membership (not contract terms)"}
+  if let latest=official.map(\.observed).max() {
+   let statuses=Set(official.filter{$0.observed == latest}.map(\.status))
+   if statuses == ["cancelled"] {return false}
+   if statuses == ["confirmed"], projected[old.id]?.team == old.team, projected[old.id]?.pending == false {return false}
+  }
+  let relevant=moves.filter{$0.person?.id == old.id && ($0.date ?? "") >= day && membership($0,teams) != nil}
+  if let latest=relevant.compactMap({$0.date.map{String($0.prefix(10))}}).max(), Set(relevant.filter{$0.date?.hasPrefix(latest) == true}.compactMap{membership($0,teams)}) == ["team:\(old.team)"], projected[old.id]?.team == old.team, projected[old.id]?.pending == false {return false}
+  return true
+ }.map(\.id).sorted()
 }
 func fetch<T:Decodable>(_ path:String,_ query:[String:String]) async throws -> T {var c=URLComponents(string:"https://statsapi.mlb.com/api/v1/"+path)!;c.queryItems=query.map{URLQueryItem(name:$0.key,value:$0.value)};var r=URLRequest(url:c.url!);r.timeoutInterval=25;let (d,res)=try await URLSession.shared.data(for:r);guard (res as? HTTPURLResponse)?.statusCode==200 else {throw URLError(.badServerResponse)};return try JSONDecoder().decode(T.self,from:d)}
 func fixture(_ status:String,_ authority:String,_ to:Int=2)->Evidence {Evidence(player:10,from:1,to:to,dealDate:"2026-11-29",observed:"2026-11-30",status:status,authority:authority,level:"major",source:"fixture")}
@@ -170,6 +190,17 @@ precondition(confirmRosterMembership(b.0,[p],[departure],[1,2],today:"2026-12-02
 precondition(reconcile(b.0,[p],[:],[1,2]).1[10]?.pending == false)
 precondition(reconcile(base,[p,fixture("pending","reporting",3)],[:],[1,2,3]).1[10]?.team == 1)
 print("PASS roster confirmation, idempotence, cancellation and conflict fixtures")
+let pendingFixture=Snapshot(updated:Date(),clubs:[],official:base,projected:a.1,warnings:[])
+precondition(confirmRosterMembership(b.0,[p],[],[1,2],today:"2026-12-02",requireTransaction:true).count == 1)
+precondition(confirmRosterMembership(b.0,[p],[transfer],[1,2],today:"2026-12-02",requireTransaction:true).count == 2)
+precondition(unresolvedPending(pendingFixture,a.1,[p],[],[1,2]).isEmpty)
+precondition(unresolvedPending(pendingFixture,base,[],[],[1,2]) == [10])
+precondition(unresolvedPending(pendingFixture,base,[p],[],[1,2]) == [10])
+precondition(unresolvedPending(pendingFixture,base,[p,x],[],[1,2]).isEmpty)
+precondition(unresolvedPending(pendingFixture,b.1,[p,c],[],[1,2]).isEmpty)
+precondition(unresolvedPending(pendingFixture,b.1,[p],[],[1,2]) == [10])
+precondition(unresolvedPending(pendingFixture,b.1,[p],[transfer],[1,2]).isEmpty)
+print("PASS pending agreement preservation fixtures")
 func rosterMode(_ value:String?) -> String {
  switch value {case "normal": return "normal"; case "lockout": return "lockout"; case "recovery": return "recovery"; default: return "unknown"}
 }
@@ -186,6 +217,10 @@ do {
  for club in clubs.teams {let roster:Roster=try await fetch("teams/\(club.id)/roster",["rosterType":"40Man"]);guard !roster.roster.isEmpty else {throw URLError(.cannotParseResponse)};print("TEAM \(club.name): \(roster.roster.count)"); let active:Roster=try await fetch("teams/\(club.id)/roster",["rosterType":"active"]);activeByTeam[club.id]=Set(active.roster.map{$0.person.id});print("ACTIVE feed \(club.name): \(active.roster.count)")
  for e in roster.roster {let id=e.person.id;if let old=baseline[id],old.team != club.id {conflicts.insert(id)};baseline[id]=Member(id:id,name:e.person.fullName ?? "Player \(id)",team:club.id,position:e.position?.abbreviation,availability:classify(e.status),pending:false)} }
  for id in conflicts {baseline.removeValue(forKey:id);warnings.append("Duplicate baseline membership quarantined: \(id)")}
+ let previousSnapshot = FileManager.default.fileExists(atPath:cache.path) ? try JSONDecoder().decode(Snapshot.self,from:Data(contentsOf:cache)) : nil
+ if mode != "normal", previousSnapshot?.projected.values.contains(where:{$0.pending}) == true, !FileManager.default.fileExists(atPath:ledgerURL.path) {
+  print("PENDING AGREEMENT GUARD: missing ledger; retaining previous generation");throw URLError(.cannotParseResponse)
+ }
  let history=FileManager.default.fileExists(atPath:ledgerURL.path) ? try JSONDecoder().decode(Ledger.self,from:Data(contentsOf:ledgerURL)).history : []
  if history.isEmpty {warnings.append("No external ledger evidence; baseline only")}
  var names:[Int:String]=[:]
@@ -211,8 +246,13 @@ do {
   print("ROSTER PROTECTION: no verified baseline in conservative mode")
   throw URLError(.cannotParseResponse)
  }
- let reconciledHistory=confirmRosterMembership(baseline,history,moves.transactions,Set(clubs.teams.map(\.id)),today:fmt.string(from:today))
+ let reconciledHistory=confirmRosterMembership(baseline,history,moves.transactions,Set(clubs.teams.map(\.id)),today:fmt.string(from:today),requireTransaction:mode != "normal")
  let result=guarded(baseline,reconciledHistory.filter{!conflicts.contains($0.player)},moves.transactions,names,Set(clubs.teams.map(\.id)));warnings += result.2
+ if mode != "normal", let previousSnapshot {
+  let unresolved=unresolvedPending(previousSnapshot,result.1,reconciledHistory,moves.transactions,Set(clubs.teams.map(\.id)))
+  print("PENDING AGREEMENT GUARD: active; unresolved changes: \(unresolved.count)")
+  if !unresolved.isEmpty {print("PENDING AGREEMENT GUARD: unresolved players \(unresolved); retaining previous generation");throw URLError(.cannotParseResponse)}
+ }
  let rows=result.1.values.map{availability($0,active:activeByTeam[$0.team] ?? [])}.sorted{$0.player<$1.player}
  for (status,group) in Dictionary(grouping:rows,by:{$0.status}).sorted(by:{$0.key<$1.key}) {print("AVAILABILITY \(status): \(group.count)")}
  print("Active-feed eligible: \(rows.filter{$0.currentEligible}.count); projected candidates: \(rows.filter{$0.projectedCandidate}.count)")
