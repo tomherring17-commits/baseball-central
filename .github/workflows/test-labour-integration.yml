@@ -1,0 +1,33 @@
+name: Test Baseball Central Integration
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test detector
+        run: python3 labour-status.py --self-test
+
+      - name: Simulate recovery announcements
+        run: python3 test-labour-recovery.py
+
+      - name: Test independent persistence
+        run: python3 test-labour-integration.py
+
+      - uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: '6.0'
+
+      - name: Test roster protection
+        env:
+          BC_LABOUR_MODE: recovery
+        run: swift run RosterProbe
