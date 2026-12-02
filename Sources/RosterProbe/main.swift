@@ -170,10 +170,17 @@ precondition(confirmRosterMembership(b.0,[p],[departure],[1,2],today:"2026-12-02
 precondition(reconcile(b.0,[p],[:],[1,2]).1[10]?.pending == false)
 precondition(reconcile(base,[p,fixture("pending","reporting",3)],[:],[1,2,3]).1[10]?.team == 1)
 print("PASS roster confirmation, idempotence, cancellation and conflict fixtures")
+func rosterMode(_ value:String?) -> String {
+ switch value {case "normal": return "normal"; case "lockout": return "lockout"; case "recovery": return "recovery"; default: return "unknown"}
+}
+precondition(rosterMode(nil)=="unknown" && rosterMode("invalid")=="unknown" && rosterMode("lockout")=="lockout" && rosterMode("recovery")=="recovery" && rosterMode("normal")=="normal")
+print("PASS labour mode selection fixtures")
+let mode=rosterMode(ProcessInfo.processInfo.environment["BC_LABOUR_MODE"])
 let cache=URL(fileURLWithPath:"roster-snapshot.json");let ledgerURL=URL(fileURLWithPath:"transaction-ledger.json")
 if CommandLine.arguments.contains("--cached") {let s=try JSONDecoder().decode(Snapshot.self,from:Data(contentsOf:cache));print("CACHED snapshot from \(s.updated): \(s.clubs.count) teams, \(s.projected.count) projected players; not live");exit(0)}
 if !CommandLine.arguments.contains("--live") {print("Run --live for MLB rosters and existing transaction ledger.");exit(0)}
 do {
+ print("ROSTER LABOUR MODE: \(mode)")
  let clubs:Clubs=try await fetch("teams",["sportId":"1"]);guard Set(clubs.teams.map(\.id)).count==30 else {throw URLError(.cannotParseResponse)}
  var activeByTeam:[Int:Set<Int>]=[:];var baseline:[Int:Member]=[:];var conflicts=Set<Int>();var warnings:[String]=[]
  for club in clubs.teams {let roster:Roster=try await fetch("teams/\(club.id)/roster",["rosterType":"40Man"]);guard !roster.roster.isEmpty else {throw URLError(.cannotParseResponse)};print("TEAM \(club.name): \(roster.roster.count)"); let active:Roster=try await fetch("teams/\(club.id)/roster",["rosterType":"active"]);activeByTeam[club.id]=Set(active.roster.map{$0.person.id});print("ACTIVE feed \(club.name): \(active.roster.count)")
@@ -190,10 +197,19 @@ do {
  if FileManager.default.fileExists(atPath:cache.path) {
   let previous=try JSONDecoder().decode(Snapshot.self,from:Data(contentsOf:cache))
   let missing=unexplainedChanges(previous,baseline,moves.transactions,Set(clubs.teams.map(\.id)),since:fmt.string(from:previous.updated))
+  let additions = mode == "normal" ? [] : unexplainedAdditions(previous,baseline,moves.transactions,Set(clubs.teams.map(\.id)),since:fmt.string(from:previous.updated))
+  print("LOCKOUT ADDITION GUARD: \(mode == "normal" ? "inactive" : "active"); unexplained additions: \(additions.count)")
+  if !additions.isEmpty {
+   print("ROSTER PROTECTION: unexplained additions \(additions); retaining previous generation")
+   throw URLError(.cannotParseResponse)
+  }
   if !missing.isEmpty {
    print("ROSTER PROTECTION: unexplained membership changes for \(missing); retaining previous generation")
    throw URLError(.cannotParseResponse)
   }
+ } else if mode != "normal" {
+  print("ROSTER PROTECTION: no verified baseline in conservative mode")
+  throw URLError(.cannotParseResponse)
  }
  let reconciledHistory=confirmRosterMembership(baseline,history,moves.transactions,Set(clubs.teams.map(\.id)),today:fmt.string(from:today))
  let result=guarded(baseline,reconciledHistory.filter{!conflicts.contains($0.player)},moves.transactions,names,Set(clubs.teams.map(\.id)));warnings += result.2
