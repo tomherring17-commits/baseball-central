@@ -17,11 +17,11 @@ jobs:
       - name: Run detector self-tests
         run: python3 labour-status.py --self-test
 
+      - name: Simulate lockout recovery
+        run: python3 test-labour-recovery.py
+
       - name: Test live labour detection
         run: python3 labour-status.py --state /tmp/labour-status.json
 
       - name: Display detected labour status
         run: cat /tmp/labour-status.json
-
-      - name: Inspect MLBPA publication metadata
-        run: python3 inspect-labour-source.py
