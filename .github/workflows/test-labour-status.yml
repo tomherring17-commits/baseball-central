@@ -22,3 +22,6 @@ jobs:
 
       - name: Display detected labour status
         run: cat /tmp/labour-status.json
+
+      - name: Inspect MLBPA publication metadata
+        run: python3 inspect-labour-source.py
