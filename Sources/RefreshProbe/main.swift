@@ -17,7 +17,7 @@ func publish(_ stage:URL,_ root:URL,_ files:[String]) throws {
  do {for file in files {try fm.copyItem(at:stage.appendingPathComponent(file),to:target.appendingPathComponent(file))};try Data(id.utf8).write(to:root.appendingPathComponent("current"),options:.atomic)}catch{try? fm.removeItem(at:target);throw error}
 }
 func current(_ root:URL)->URL? {guard let id=try? String(contentsOf:root.appendingPathComponent("current"),encoding:.utf8),UUID(uuidString:id) != nil else{return nil};return root.appendingPathComponent("generations").appendingPathComponent(id)}
-let files=["roster-snapshot.json","availability-snapshot.json","statistics-snapshot.json","statistics-partial.json","transaction-ledger.json","refresh-state.json"]
+let files=["roster-snapshot.json","availability-snapshot.json","statistics-snapshot.json","statistics-partial.json","transaction-ledger.json","refresh-state.json","historical-statistics-cache.json"]
 let now=Date();precondition(due(nil,300,now:now) && !due(now,300,now:now) && due(now.addingTimeInterval(-301),300,now:now))
 let test=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString);try fm.createDirectory(at:test,withIntermediateDirectories:true);defer{try? fm.removeItem(at:test)}
 let fixture=test.appendingPathComponent("fixture");try fm.createDirectory(at:fixture,withIntermediateDirectories:true);try Data("good".utf8).write(to:fixture.appendingPathComponent("a"));try publish(fixture,test,["a"]);let old=current(test);do{try publish(fixture,test,["missing"]);fatalError("Expected failure")}catch{};precondition(current(test)==old)
