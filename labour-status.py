@@ -8,26 +8,30 @@ INDEX=['https://www.mlb.com/news','https://www.mlbplayers.com/press-releases']
 HOSTS={'www.mlb.com','www.mlbplayers.com'}
 class Page(HTMLParser):
     def __init__(self):
-        super().__init__(); self.links=[]; self.meta={}; self.anchor=None; self.ld=None; self.structured=[]; self.times=[]; self.visible=[]
+        super().__init__(); self.links=[]; self.meta={}; self.anchor=None; self.ld=None; self.structured=[]; self.times=[]; self.visible=[]; self.scripts=[]; self.script=None
     def handle_starttag(self,tag,attrs):
         a=dict(attrs)
         if tag=='a' and a.get('href'): self.anchor=[a['href'], a.get('aria-label','')+' '+a.get('title','')]
         if tag=='meta':
             for key in ('property','name','itemprop'):
                 if a.get(key): self.meta[a[key].lower()]=a.get('content','')
+        if tag=='script': self.script=[]
         if tag=='script' and a.get('type','').lower()=='application/ld+json': self.ld=[]
         if tag=='time' and a.get('datetime') and a.get('itemprop','').lower()=='datepublished': self.times.append(a['datetime'])
     def handle_data(self,data):
-        self.visible.append(data)
+        if self.script is not None: self.script.append(data)
+        else: self.visible.append(data)
         if self.anchor is not None: self.anchor[1]+=' '+data
         if self.ld is not None: self.ld.append(data)
     def handle_endtag(self,tag):
         if tag=='a' and self.anchor is not None: self.links.append(tuple(self.anchor)); self.anchor=None
+        if tag=='script' and self.script is not None:
+            self.scripts.append(''.join(self.script)); self.script=None
         if tag=='script' and self.ld is not None:
             try: self.structured.append(json.loads(''.join(self.ld)))
             except ValueError: pass
             self.ld=None
-    def article(self):
+    def article(self,url=None):
         def nodes(v):
             if isinstance(v,list):
                 for x in v: yield from nodes(x)
@@ -44,6 +48,8 @@ class Page(HTMLParser):
                     if not title and isinstance(n.get('headline'),str): title=n['headline']
                     if isinstance(n.get('datePublished'),str): dates.append(('JSON-LD',n['datePublished']))
         dates.extend(('time',d) for d in self.times)
+        if url and urllib.parse.urlparse(url).hostname=='www.mlbplayers.com':
+            dates.extend(wix_dates(self.scripts,url,title))
         # Explicitly labelled publication dates only; never infer from copyright or navigation.
         for m in re.finditer(r"\bPublished(?: on)?\s*:?\s*([A-Za-z]+ \d{1,2},? \d{4})", ' '.join(self.visible), re.I):
             for fmt in ('%B %d, %Y','%B %d %Y','%b %d, %Y','%b %d %Y'):
@@ -62,6 +68,29 @@ class Page(HTMLParser):
         if not valid and days and len({d for _,d in days})==1: return title,days[0][1].isoformat(),days[0][0]+' (date only)'
         return title,'','conflicting dates' if valid or days else 'no explicit publication date'
 
+def wix_dates(scripts,url,title):
+    def norm(t):
+        return re.sub(r'[^a-z0-9]+',' ',re.sub(r'\s*\|\s*MLBPA\s*$','',t,flags=re.I).lower()).strip()
+    def path(t):
+        u=urllib.parse.urlparse(urllib.parse.urljoin(url,t))
+        return u.path.rstrip('/') if u.hostname=='www.mlbplayers.com' else ''
+    records=[]; decoder=json.JSONDecoder()
+    for script in scripts:
+        # Wix may embed JSON directly or inside a JSON-escaped string.
+        for raw in (script,script.replace(r'\"','"').replace(r'\/','/')):
+            for m in re.finditer(r'"PressReleases"\s*:\s*(?=\{)',raw):
+                try: collection,_=decoder.raw_decode(raw[m.end():])
+                except ValueError: continue
+                for rec in collection.values():
+                    if not isinstance(rec,dict): continue
+                    strings=[v for v in rec.values() if isinstance(v,str)]
+                    match=any(path(v)==path(url) for v in strings if v.startswith(('/press-releases/','https://'))) or bool(title and any(norm(v)==norm(title) for v in strings))
+                    if not match: continue
+                    # releaseDate is editorial; _publishDate may be CMS bookkeeping.
+                    d=rec.get('releaseDate')
+                    if isinstance(d,str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}',d): records.append(('Wix matched releaseDate',d))
+    return list(set(records))
+
 def discover(index,page):
     found={}
     for href,label in page.links:
@@ -77,7 +106,9 @@ def fetch(url):
     if not allowed(url): raise ValueError('Unapproved URL')
     with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'BaseballCentralLabourMonitor/1.0'}),timeout=15) as r:
         if not allowed(r.geturl()): raise ValueError('Unapproved redirect')
-        p=Page(); p.feed(r.read(2000000).decode('utf-8','replace')); return p
+        raw=r.read(8000001)
+        if len(raw)>8000000: raise ValueError('HTML exceeds diagnostic limit')
+        p=Page(); p.feed(raw.decode('utf-8','replace')); return p
 
 def allowed(url):
     p=urllib.parse.urlparse(url); return p.scheme=='https' and p.hostname in HOSTS
@@ -126,7 +157,15 @@ def main():
         assert candidate('MLB lockout ends','2026-12-02',INDEX[1],now) is None
         assert candidate('MLB lockout ends','2026-12-06',INDEX[1],now) is None
         page=Page(); page.feed('<p>Published on December 3, 2026</p>'); assert page.article()[1]=='2026-12-03'
-        print('15 fixture checks passed'); return
+        url=INDEX[1]+'/example'; title='MLB lockout ends | MLBPA'
+        cms={'PressReleases':{'old':{'title':'Unrelated','releaseDate':'2025-01-01'},'new':{'title':'MLB lockout ends','releaseDate':'2026-12-03','_publishDate':{'$date':'2025-01-01T00:00:00Z'}}}}
+        raw=json.dumps(cms)
+        assert wix_dates([raw],url,title)==[('Wix matched releaseDate','2026-12-03')]
+        assert wix_dates([raw],url,'Different title')==[]
+        assert wix_dates([raw.replace('"',r'\"')],url,title)==[('Wix matched releaseDate','2026-12-03')]
+        cms['PressReleases']['new']['title']='Other'; cms['PressReleases']['new']['url']='/press-releases/example'
+        assert wix_dates([json.dumps(cms)],url,title)==[('Wix matched releaseDate','2026-12-03')]
+        print('19 fixture checks passed'); return
     path=pathlib.Path(args.state); state=json.loads(path.read_text()) if path.exists() else seed; events=[]
     print('Initial status:',state['status'], '(saved state)' if path.exists() else '(configured seed; not live verification)')
     successful=0; articles=0
@@ -137,7 +176,7 @@ def main():
             print(f'INDEX OK: {index}; {len(page.links)} links; {len(links)} labour candidates')
             for url in links:
                 try:
-                    p=fetch(url); title,date,date_source=p.article(); e=candidate(title,date,url)
+                    p=fetch(url); title,date,date_source=p.article(url); e=candidate(title,date,url)
                     articles+=1
                     print('ARTICLE OK:',url)
                     print('  Title:',repr(title))
