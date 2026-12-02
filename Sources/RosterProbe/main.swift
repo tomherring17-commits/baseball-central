@@ -35,7 +35,9 @@ func reconcile(_ baseline:[Int:Member], _ history:[Evidence], _ names:[Int:Strin
  var official=baseline; var projected=baseline; var warnings:[String]=[]
  let groups=Dictionary(grouping:history.filter{$0.level == "major" && teams.contains($0.to) && !$0.source.isEmpty},by:{$0.player})
  for (id,events) in groups {
-  let deals=Dictionary(grouping:events,by:{"\($0.to)|\($0.dealDate)"}).values.compactMap { group in group.sorted { a,b in
+  let conflictingDays=Set(Dictionary(grouping:events,by:{$0.dealDate}).filter{Set($0.value.map(\.to)).count > 1}.keys)
+  if let newest=events.map(\.dealDate).max(), conflictingDays.contains(newest) {warnings.append("Conflicting latest destinations for \(id); retaining baseline");continue}
+  let deals=Dictionary(grouping:events.filter{!conflictingDays.contains($0.dealDate)},by:{"\($0.to)|\($0.dealDate)"}).values.compactMap { group in group.sorted { a,b in
    if a.authority != b.authority { return a.authority != "official" }
    if a.observed != b.observed { return a.observed < b.observed }
    let rank=["pending":0,"confirmed":1,"cancelled":2]; return rank[a.status,default:-1] < rank[b.status,default:-1]
@@ -46,9 +48,9 @@ func reconcile(_ baseline:[Int:Member], _ history:[Evidence], _ names:[Int:Strin
    var m=target[id] ?? Member(id:id,name:name,team:e.to,position:nil,availability:"unknown",pending:false)
    if m.team != e.to {m.availability="unknown"}; m.team=e.to; m.pending=e.status == "pending"; target[id]=m
   }
-  if let e=deals.last(where:{$0.status == "confirmed" && $0.authority == "official"}) {apply(e,&official)}
+  if let e=deals.last(where:{$0.status == "confirmed" && $0.authority == "official"}) {if e.source != "MLB 40-man roster membership (not contract terms)" || baseline[id]?.team == e.to {apply(e,&official)}}
   projected[id]=official[id]
-  if let e=deals.last, e.status == "pending", !deals.contains(where:{$0.status == "confirmed" && $0.to == e.to && $0.observed >= e.dealDate}) {apply(e,&projected)}
+  if let e=deals.last, e.status == "pending", official[id]?.team != e.to, !deals.contains(where:{$0.status == "confirmed" && $0.to == e.to && $0.observed >= e.dealDate}) {apply(e,&projected)}
  }
  return (official,projected,warnings)
 }
@@ -78,6 +80,24 @@ func unexplainedChanges(_ previous: Snapshot, _ baseline: [Int:Member], _ moves:
   if let current {return outcomes != ["team:\(current.team)"]}
   return outcomes != ["remove"]
  }.map(\.id).sorted()
+}
+// Record official roster membership as confirmation of a pending team assignment.
+// Do not infer contract terms or cancellation from missing reports.
+func confirmRosterMembership(_ baseline:[Int:Member], _ history:[Evidence], _ moves:[Move], _ teams:Set<Int>, today:String) -> [Evidence] {
+ var result=history
+ let groups=Dictionary(grouping:history.filter{$0.level == "major" && teams.contains($0.to) && !$0.source.isEmpty && $0.dealDate <= today},by:{$0.player})
+ for (id,events) in groups {
+  guard let member=baseline[id], let day=events.map(\.dealDate).max() else {continue}
+  let recent=events.filter{$0.dealDate == day}
+  guard Set(recent.map(\.to)) == [member.team], !recent.contains(where:{$0.status == "cancelled" && $0.authority == "official"}), !recent.contains(where:{$0.status == "confirmed" && $0.authority == "official"}), recent.contains(where:{$0.status == "pending"}) else {continue}
+  let relevant=moves.filter{$0.person?.id == id && ($0.date ?? "") >= day && membership($0,teams) != nil}
+  if let latest=relevant.compactMap({$0.date.map{String($0.prefix(10))}}).max() {
+   let outcomes=Set(relevant.filter{$0.date?.hasPrefix(latest) == true}.compactMap{membership($0,teams)})
+   guard outcomes == ["team:\(member.team)"] else {continue}
+  }
+  result.append(Evidence(player:id,from:nil,to:member.team,dealDate:day,observed:today,status:"confirmed",authority:"official",level:"major",source:"MLB 40-man roster membership (not contract terms)"))
+ }
+ return result
 }
 func guarded(_ baseline:[Int:Member],_ history:[Evidence],_ moves:[Move],_ names:[Int:String],_ teams:Set<Int>) -> ([Int:Member],[Int:Member],[String]) {
  var warnings:[String]=[]; var latest:[Int:[Move]]=[:]
@@ -126,6 +146,15 @@ precondition(unexplainedChanges(previousFixture,b.0,[],[1,2],since:"2026-12-01")
 let transfer=Move(id:101,person:Person(id:10,fullName:"Sample"),fromTeam:Club(id:1,name:"A"),toTeam:Club(id:2,name:"B"),date:"2026-12-01",typeDesc:"Trade",description:nil)
 precondition(unexplainedChanges(previousFixture,b.0,[transfer],[1,2],since:"2026-12-01").isEmpty)
 print("PASS incomplete roster protection fixtures")
+let promoted=confirmRosterMembership(b.0,[p],[],[1,2],today:"2026-12-02")
+precondition(promoted.count == 2 && promoted.last?.status == "confirmed")
+precondition(confirmRosterMembership(b.0,promoted,[],[1,2],today:"2026-12-03").count == 2)
+precondition(confirmRosterMembership(base,[p],[],[1,2],today:"2026-12-02").count == 1)
+precondition(confirmRosterMembership(b.0,[p,x],[],[1,2],today:"2026-12-02").count == 2)
+precondition(confirmRosterMembership(b.0,[p],[departure],[1,2],today:"2026-12-02").count == 1)
+precondition(reconcile(b.0,[p],[:],[1,2]).1[10]?.pending == false)
+precondition(reconcile(base,[p,fixture("pending","reporting",3)],[:],[1,2,3]).1[10]?.team == 1)
+print("PASS roster confirmation, idempotence, cancellation and conflict fixtures")
 let cache=URL(fileURLWithPath:"roster-snapshot.json");let ledgerURL=URL(fileURLWithPath:"transaction-ledger.json")
 if CommandLine.arguments.contains("--cached") {let s=try JSONDecoder().decode(Snapshot.self,from:Data(contentsOf:cache));print("CACHED snapshot from \(s.updated): \(s.clubs.count) teams, \(s.projected.count) projected players; not live");exit(0)}
 if !CommandLine.arguments.contains("--live") {print("Run --live for MLB rosters and existing transaction ledger.");exit(0)}
@@ -151,13 +180,15 @@ do {
    throw URLError(.cannotParseResponse)
   }
  }
- let result=guarded(baseline,history.filter{!conflicts.contains($0.player)},moves.transactions,names,Set(clubs.teams.map(\.id)));warnings += result.2
+ let reconciledHistory=confirmRosterMembership(baseline,history,moves.transactions,Set(clubs.teams.map(\.id)),today:fmt.string(from:today))
+ let result=guarded(baseline,reconciledHistory.filter{!conflicts.contains($0.player)},moves.transactions,names,Set(clubs.teams.map(\.id)));warnings += result.2
  let rows=result.1.values.map{availability($0,active:activeByTeam[$0.team] ?? [])}.sorted{$0.player<$1.player}
  for (status,group) in Dictionary(grouping:rows,by:{$0.status}).sorted(by:{$0.key<$1.key}) {print("AVAILABILITY \(status): \(group.count)")}
  print("Active-feed eligible: \(rows.filter{$0.currentEligible}.count); projected candidates: \(rows.filter{$0.projectedCandidate}.count)")
  try JSONEncoder().encode(rows).write(to:URL(fileURLWithPath:"availability-snapshot.json"),options:.atomic)
  let snapshot=Snapshot(updated:Date(),clubs:clubs.teams,official:result.0,projected:result.1,warnings:warnings)
  try JSONEncoder().encode(snapshot).write(to:cache,options:.atomic)
+ if reconciledHistory.count != history.count {try JSONEncoder().encode(Ledger(history:reconciledHistory)).write(to:ledgerURL,options:.atomic);print("Persisted \(reconciledHistory.count-history.count) roster membership confirmations")}
  for id in Set(history.map(\.player)).sorted() {print("PLAYER \(id) \(result.1[id]?.name ?? "unresolved") | official \(result.0[id]?.team.description ?? "none") | projected \(result.1[id]?.team.description ?? "none") | pending \(result.1[id]?.pending ?? false)")}
  for w in warnings {print("REVIEW \(w)")};print("Saved 30-team snapshot: \(result.0.count) official, \(result.1.count) projected")
 } catch {print("FAIL refresh: \(error). Previous snapshot left unchanged; use --cached if available.");exit(1)}
