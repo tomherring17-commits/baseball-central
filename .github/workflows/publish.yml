@@ -80,6 +80,7 @@ jobs:
                   print('::warning::Invalid stored labour state: '+str(exc))
                   invalid = True
           mode = 'unknown'
+          lockout_day = ''
           if previous:
               shutil.copyfile(previous[2], state)
               print('LABOUR STATE RESTORED: '+str(previous[2].name)+' from '+str(previous[2].parent))
@@ -99,10 +100,19 @@ jobs:
                       state.unlink(missing_ok=True)
               if data is not None:
                   mode = data['status']
+                  from zoneinfo import ZoneInfo
+                  try:
+                      start = datetime.datetime.fromisoformat(data.get('lockout_start', data['timestamp'] if mode == 'lockout' else ''))
+                      if start.tzinfo is None or start > datetime.datetime.fromisoformat(data['timestamp']): raise ValueError('Invalid start')
+                      lockout_day = start.astimezone(ZoneInfo('America/New_York')).date().isoformat()
+                  except (ValueError, TypeError, KeyError):
+                      print('::warning::Lockout start unavailable; delayed signing exception disabled')
                   legacy.parent.mkdir(exist_ok=True)
                   shutil.copyfile(state, legacy)
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               env.write('BC_LABOUR_MODE='+mode+'\n')
+              env.write('BC_LOCKOUT_DAY='+lockout_day+'\n')
+          print('LOCKOUT DAY: '+(lockout_day or 'unknown'))
           print('SELECTED LABOUR MODE: '+mode)
           PYTHON
 
