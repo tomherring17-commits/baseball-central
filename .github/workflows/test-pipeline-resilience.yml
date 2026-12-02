@@ -1,0 +1,89 @@
+name: Test Baseball Central Pipeline Resilience
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  resilience:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test isolated publishing pipeline
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64, json, pathlib, shutil, subprocess, tempfile
+          root = pathlib.Path.cwd()
+          original = json.loads((root / 'feed.json').read_text())
+          files = {k: base64.b64decode(v) for k,v in original['files'].items()}
+          with tempfile.TemporaryDirectory() as tmp:
+              work = pathlib.Path(tmp)
+              for name in ('publish-feed.py', 'prepare-app-data.sh', 'refresh-feed.sh'):
+                  shutil.copy2(root / name, work / name)
+              generation = work / 'depth-cache/generations/stage.fixture'
+              generation.mkdir(parents=True)
+              (work / 'depth-cache/current').write_text('stage.fixture')
+              (work / 'App').mkdir()
+              for name, data in files.items():
+                  target = work if name in ('watch','series','game-lineup') else generation
+                  (target / (name+'-snapshot.json')).write_bytes(data)
+              output = work / 'Published/feed.json'
+              def run(*args, success=True):
+                  result = subprocess.run(args, cwd=work, capture_output=True, text=True)
+                  print(result.stdout, result.stderr, end='')
+                  if (result.returncode == 0) != success:
+                      raise AssertionError((args, result.returncode))
+              def publish(success=True):
+                  run('python3','publish-feed.py',success=success)
+              run('bash','prepare-app-data.sh')
+              publish()
+              baseline = output.read_bytes()
+              assert json.loads(baseline) == original
+              print('PASS valid baseline feed')
+              snapshots = work / 'App/Snapshots'
+              def unchanged():
+                  assert output.read_bytes() == baseline, 'Published feed changed on failure'
+              path = snapshots / 'rotation-snapshot.json'
+              saved = path.read_bytes()
+              data = json.loads(saved)
+              data['rosterUpdated'] += 1
+              path.write_text(json.dumps(data))
+              publish(False); unchanged()
+              print('PASS mixed generation rejected; previous feed retained')
+              data = json.loads(saved); data['teams'] = data['teams'][:-1]
+              path.write_text(json.dumps(data))
+              publish(False); unchanged()
+              print('PASS incomplete team coverage rejected; previous feed retained')
+              path.write_text('{invalid')
+              publish(False); unchanged()
+              print('PASS corrupt snapshot rejected; previous feed retained')
+              path.unlink()
+              publish(False); unchanged()
+              print('PASS missing snapshot rejected; previous feed retained')
+              path.write_bytes(saved)
+              source = generation / 'rotation-snapshot.json'
+              source.unlink()
+              run('bash','prepare-app-data.sh',success=False); unchanged()
+              assert path.read_bytes() == saved
+              source.write_bytes(saved)
+              print('PASS incomplete preparation preserves previous snapshots and feed')
+              # Exercise actual orchestration with controlled upstream command failures.
+              for script in ('run-refresh.sh','run-watch.sh','run-lineups.sh'):
+                  (work / script).write_text('#!/bin/bash\nexit 0\n')
+              for script in ('run-refresh.sh','run-watch.sh','run-lineups.sh'):
+                  (work / script).write_text('#!/bin/bash\nexit 42\n')
+                  run('bash','refresh-feed.sh',success=False); unchanged()
+                  (work / script).write_text('#!/bin/bash\nexit 0\n')
+                  print('PASS orchestration stops on failure in '+script)
+              # A changed, valid snapshot must be published after recovery.
+              data = json.loads(saved); data['updated'] += 1
+              source.write_text(json.dumps(data))
+              run('bash','refresh-feed.sh')
+              assert output.read_bytes() != baseline
+              recovered = json.loads(output.read_bytes())
+              assert set(recovered['files']) == set(original['files'])
+              assert json.loads(base64.b64decode(recovered['files']['rotation'])) == data
+              print('PASS successful recovery publishes valid replacement feed')
+              print('PASS isolated publishing pipeline suite')
+          PY
