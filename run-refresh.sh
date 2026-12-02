@@ -53,7 +53,27 @@ else
   echo 'INJURY CACHE REFRESH: missing, expired or roster changed'
   "$bin/InjuryProbe" --live
 fi
-for probe in ProspectProbe UsageProbe RankingProbe LineupProbe LikelyProbe RotationProbe BullpenProbe PlatoonProbe DiagnosticsProbe; do
+# Only reuse prospect evidence if the full roster membership and availability match.
+if python3 - "$source_dir" "$stage" <<'PYPROSPECT'
+import json, pathlib, sys
+old, new = map(pathlib.Path, sys.argv[1:])
+def roster(root):
+    pointer = (root/'refresh-cache/current').read_text().strip()
+    data = json.loads((root/'refresh-cache/generations'/pointer/'roster-snapshot.json').read_text())
+    return {k:data[k] for k in ('official','projected','clubs')}
+try:
+    if roster(old) != roster(new): sys.exit(1)
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit(1)
+PYPROSPECT
+then
+  if [[ -s "$source_dir/prospect-snapshot.json" ]]; then
+    cp "$source_dir/prospect-snapshot.json" prospect-evidence-input.json
+  fi
+fi
+"$bin/ProspectProbe" --live
+rm -f prospect-evidence-input.json
+for probe in UsageProbe RankingProbe LineupProbe LikelyProbe RotationProbe BullpenProbe PlatoonProbe DiagnosticsProbe; do
   "$bin/$probe" --live
 done
 for f in injury prospect usage ranking optimal-lineup likely-lineup rotation bullpen platoon; do test -s "$f-snapshot.json"; done
