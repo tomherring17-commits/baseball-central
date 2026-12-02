@@ -1,3 +1,4 @@
+import NetworkRetry
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -46,7 +47,7 @@ do {
  var all:[Row]=[];var warnings:[String]=[]
  for y in stats.seasons {for sport in 11...14 {for group in ["hitting","pitching","fielding"] {do {
  var c=URLComponents(string:"https://statsapi.mlb.com/api/v1/stats")!;c.queryItems=["stats":"season","group":group,"season":String(y),"sportIds":String(sport),"playerPool":"ALL","limit":"10000"].map{URLQueryItem(name:$0.key,value:$0.value)}
- var req=URLRequest(url:c.url!);req.timeoutInterval=35;let(d,r)=try await URLSession.shared.data(for:req);guard (r as? HTTPURLResponse)?.statusCode==200 else{throw NSError(domain:"HTTP failure",code:3)}
+ var req=URLRequest(url:c.url!);req.timeoutInterval=35;let(d,r)=try await NetworkRetry.data(for:req);guard (r as? HTTPURLResponse)?.statusCode==200 else{throw NSError(domain:"HTTP failure",code:3)}
  let obj=try JSONSerialization.jsonObject(with:d) as? Obj ?? [:];let rows=parse(obj,y,sport,group);guard !rows.isEmpty else{throw NSError(domain:"Empty feed",code:4)}
  if rows.count>=10000{warnings.append("Possible truncated feed \(y) \(sport) \(group)")}
  all += rows.filter{roster.projected[$0.player] != nil};print("PASS \(y) sport \(sport) \(group): \(rows.count)")

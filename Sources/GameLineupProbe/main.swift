@@ -1,3 +1,4 @@
+import NetworkRetry
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -90,7 +91,7 @@ func lineup(_ b:BoxTeam,_ s:Side,_ status:Status)->Line {
 }
 func get<T:Decodable>(_ path:String) async throws -> T {
  var req=URLRequest(url:URL(string:"https://statsapi.mlb.com/api/v1/"+path)!);req.timeoutInterval=30
- let (data,response)=try await URLSession.shared.data(for:req)
+ let (data,response)=try await NetworkRetry.data(for:req)
  guard (response as? HTTPURLResponse)?.statusCode==200 else{throw URLError(.badServerResponse)}
  return try JSONDecoder().decode(T.self,from:data)
 }

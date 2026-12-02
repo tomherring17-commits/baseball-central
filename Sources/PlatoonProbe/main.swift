@@ -1,3 +1,4 @@
+import NetworkRetry
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -100,7 +101,7 @@ func adjusted(_ r:Rank,_ delta:Double,_ confidence:Double,_ mode:String)->Rank {
 func fetch(_ year:Int,_ hand:String) async throws -> [Split] {
  var c=URLComponents(string:"https://statsapi.mlb.com/api/v1/stats")!;c.queryItems=["stats":"statSplits","group":"hitting","season":"\(year)","sitCodes":hand,"sportIds":"1","gameType":"R","playerPool":"ALL","limit":"10000"].map{URLQueryItem(name:$0.key,value:$0.value)}
  var req=URLRequest(url:c.url!);req.timeoutInterval=35
- let (data,response)=try await URLSession.shared.data(for:req);guard (response as? HTTPURLResponse)?.statusCode==200,let obj=try JSONSerialization.jsonObject(with:data) as? Obj else{throw URLError(.badServerResponse)}
+ let (data,response)=try await NetworkRetry.data(for:req);guard (response as? HTTPURLResponse)?.statusCode==200,let obj=try JSONSerialization.jsonObject(with:data) as? Obj else{throw URLError(.badServerResponse)}
  let rows=parse(obj,year,hand);guard !rows.isEmpty else{throw URLError(.cannotParseResponse)};return rows
 }
 let sample=[Split(player:1,season:2026,hand:"vl",pa:200,ops:0.95),Split(player:1,season:2026,hand:"vr",pa:400,ops:0.7)]

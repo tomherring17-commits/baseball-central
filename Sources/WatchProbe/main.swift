@@ -1,3 +1,4 @@
+import NetworkRetry
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -90,7 +91,7 @@ func seriesRate(_ games:[Game],_ lines:[Int:Lineup],_ rotations:[Int:[Rank]],_ b
 }
 func parse(_ s:String)->Date? {let f=ISO8601DateFormatter();return f.date(from:s) ?? {f.formatOptions=[.withInternetDateTime,.withFractionalSeconds];return f.date(from:s)}()}
 func eligible(_ g:Game,_ now:Date)->Bool {g.gameType=="R" && g.status.abstractGameState=="Preview" && !["postponed","cancelled","canceled","suspended","tbd"].contains(where:{g.status.detailedState.lowercased().contains($0)}) && (parse(g.gameDate) ?? .distantPast)>now}
-func get<T:Decodable>(_ path:String) async throws ->T {var req=URLRequest(url:URL(string:"https://statsapi.mlb.com/api/v1/"+path)!);req.timeoutInterval=30;let (data,response)=try await URLSession.shared.data(for:req);guard (response as? HTTPURLResponse)?.statusCode==200 else{throw URLError(.badServerResponse)};return try JSONDecoder().decode(T.self,from:data)}
+func get<T:Decodable>(_ path:String) async throws ->T {var req=URLRequest(url:URL(string:"https://statsapi.mlb.com/api/v1/"+path)!);req.timeoutInterval=30;let (data,response)=try await NetworkRetry.data(for:req);guard (response as? HTTPURLResponse)?.statusCode==200 else{throw URLError(.badServerResponse)};return try JSONDecoder().decode(T.self,from:data)}
 func load<T:Decodable>(_ type:T.Type,_ url:URL)throws->T {try JSONDecoder().decode(type,from:Data(contentsOf:url))}
 func run() async throws {
  let root=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("depth-cache");let id=try String(contentsOf:root.appendingPathComponent("current")).trimmingCharacters(in:.whitespacesAndNewlines);guard id.range(of:"^stage\\.[a-zA-Z0-9]+$",options:.regularExpression) != nil else{throw URLError(.cannotParseResponse)}

@@ -1,3 +1,4 @@
+import NetworkRetry
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -8,7 +9,7 @@ struct Move: Decodable { let id: Int; let person: Person?; let fromTeam: Club?; 
 struct Moves: Decodable { let transactions: [Move] }
 func get(_ address: String) async throws -> Data {
  var r = URLRequest(url: URL(string: address)!); r.timeoutInterval = 25
- let (data,response) = try await URLSession.shared.data(for:r)
+ let (data,response) = try await NetworkRetry.data(for:r)
  guard let h = response as? HTTPURLResponse, h.statusCode == 200 else { throw NSError(domain:"HTTP",code:(response as? HTTPURLResponse)?.statusCode ?? -1) }
  return data
 }

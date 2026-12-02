@@ -1,3 +1,4 @@
+import NetworkRetry
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -45,7 +46,7 @@ func aggregate(_ roster:Roster,_ obs:[Observation],_ windows:[Int:[Int]])->[Usag
 }
 func get<T:Decodable>(_ path:String) async throws ->T {
  let url=URL(string:"https://statsapi.mlb.com/api/v1/"+path)!;var req=URLRequest(url:url);req.timeoutInterval=30
- let (data,response)=try await URLSession.shared.data(for:req);guard (response as? HTTPURLResponse)?.statusCode==200 else{throw NSError(domain:"HTTP failure",code:1)};return try JSONDecoder().decode(T.self,from:data)
+ let (data,response)=try await NetworkRetry.data(for:req);guard (response as? HTTPURLResponse)?.statusCode==200 else{throw NSError(domain:"HTTP failure",code:1)};return try JSONDecoder().decode(T.self,from:data)
 }
 func fixtures() throws {
  let json=Data("{\"players\":{\"ID1\":{\"person\":{\"id\":1},\"battingOrder\":\"100\",\"position\":{\"abbreviation\":\"RF\"},\"allPositions\":[{\"abbreviation\":\"CF\"},{\"abbreviation\":\"RF\"}]},\"ID2\":{\"person\":{\"id\":2},\"battingOrder\":\"101\",\"position\":{\"abbreviation\":\"CF\"}}}}".utf8)

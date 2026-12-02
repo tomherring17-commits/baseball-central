@@ -1,3 +1,4 @@
+import NetworkRetry
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -13,7 +14,7 @@ struct Schedule: Decodable { struct Day: Decodable { struct Game: Decodable { le
 struct Standings: Decodable { struct Division: Decodable { struct Record: Decodable { let team: Club; let wins: Int; let losses: Int }; let teamRecords: [Record] }; let records: [Division] }
 func fetch<T: Decodable>(_ type: T.Type, _ path: String, _ query: [String:String]) async throws -> T {
  var url = URLComponents(string: "https://statsapi.mlb.com/api/v1/\(path)")!; url.queryItems = query.sorted(by: {$0.key < $1.key}).map { URLQueryItem(name:$0.key,value:$0.value) }; var request = URLRequest(url:url.url!); request.timeoutInterval = 20
- let (data,response) = try await URLSession.shared.data(for:request); guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }; return try JSONDecoder().decode(type,from:data)
+ let (data,response) = try await NetworkRetry.data(for:request); guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }; return try JSONDecoder().decode(type,from:data)
 }
 func check(_ name: String, _ run: () async throws -> Int) async -> Bool { do { let count = try await run(); print("PASS \(name): \(count) records\(count == 0 ? " (empty; investigate if unexpected)" : "")"); return true } catch { print("FAIL \(name): \(error)"); return false } }
 let args = CommandLine.arguments

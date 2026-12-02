@@ -1,3 +1,4 @@
+import NetworkRetry
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -13,7 +14,7 @@ print("PASS response extraction and missing value handling (synthetic)")
 func fetch(_ path: String) async throws -> Obj {
  let url = URL(string: "https://statsapi.mlb.com/api/v1/" + path)!
  var request = URLRequest(url: url); request.timeoutInterval = 25
- let (data, response) = try await URLSession.shared.data(for: request)
+ let (data, response) = try await NetworkRetry.data(for: request)
  guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
  guard let obj = try JSONSerialization.jsonObject(with: data) as? Obj else { throw URLError(.cannotParseResponse) }; return obj
 }

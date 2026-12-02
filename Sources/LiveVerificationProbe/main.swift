@@ -1,3 +1,4 @@
+import NetworkRetry
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -18,7 +19,7 @@ func plain(_ s: String) -> String {
  return v.replacingOccurrences(of:"\\s+",with:" ",options:.regularExpression).trimmingCharacters(in:.whitespacesAndNewlines)
 }
 func norm(_ s:String)->String { s.folding(options:[.diacriticInsensitive,.caseInsensitive],locale:Locale(identifier:"en_US_POSIX")).replacingOccurrences(of:"[^a-z0-9]+",with:" ",options:.regularExpression).trimmingCharacters(in:.whitespaces) }
-func get(_ url:URL) async throws -> Data { var r=URLRequest(url:url); r.timeoutInterval=25; let (d,res)=try await URLSession.shared.data(for:r); guard let h=res as? HTTPURLResponse,h.statusCode==200 else { throw URLError(.badServerResponse) }; return d }
+func get(_ url:URL) async throws -> Data { var r=URLRequest(url:url); r.timeoutInterval=25; let (d,res)=try await NetworkRetry.data(for:r); guard let h=res as? HTTPURLResponse,h.statusCode==200 else { throw URLError(.badServerResponse) }; return d }
 func api(_ path:String,_ items:[URLQueryItem]) async throws -> Data { var c=URLComponents(string:"https://statsapi.mlb.com/api/v1/"+path)!; c.queryItems=items; return try await get(c.url!) }
 func classification(_ s:String)->String {
  let n=norm(s)

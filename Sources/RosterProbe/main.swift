@@ -1,3 +1,4 @@
+import NetworkRetry
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -145,7 +146,7 @@ func unresolvedPending(_ previous:Snapshot, _ projected:[Int:Member], _ history:
   return true
  }.map(\.id).sorted()
 }
-func fetch<T:Decodable>(_ path:String,_ query:[String:String]) async throws -> T {var c=URLComponents(string:"https://statsapi.mlb.com/api/v1/"+path)!;c.queryItems=query.map{URLQueryItem(name:$0.key,value:$0.value)};var r=URLRequest(url:c.url!);r.timeoutInterval=25;let (d,res)=try await URLSession.shared.data(for:r);guard (res as? HTTPURLResponse)?.statusCode==200 else {throw URLError(.badServerResponse)};return try JSONDecoder().decode(T.self,from:d)}
+func fetch<T:Decodable>(_ path:String,_ query:[String:String]) async throws -> T {var c=URLComponents(string:"https://statsapi.mlb.com/api/v1/"+path)!;c.queryItems=query.map{URLQueryItem(name:$0.key,value:$0.value)};var r=URLRequest(url:c.url!);r.timeoutInterval=25;let (d,res)=try await NetworkRetry.data(for:r);guard (res as? HTTPURLResponse)?.statusCode==200 else {throw URLError(.badServerResponse)};return try JSONDecoder().decode(T.self,from:d)}
 func fixture(_ status:String,_ authority:String,_ to:Int=2)->Evidence {Evidence(player:10,from:1,to:to,dealDate:"2026-11-29",observed:"2026-11-30",status:status,authority:authority,level:"major",source:"fixture")}
 let base=[10:Member(id:10,name:"Sample",team:1,position:"SS",availability:"active",pending:false)]
 let p=fixture("pending","reporting");let c=fixture("confirmed","official");let x=fixture("cancelled","official")

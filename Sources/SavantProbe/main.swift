@@ -1,3 +1,4 @@
+import NetworkRetry
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -19,7 +20,7 @@ struct Feed { let name: String; let path: String; let query: [String:String]; le
 func probe(_ feed: Feed, year: Int) async throws {
  var url = URLComponents(string: "https://baseballsavant.mlb.com/leaderboard/\(feed.path)")!; var q = feed.query; q["year"] = String(year); q["csv"] = "true"; url.queryItems = q.sorted{$0.key < $1.key}.map{URLQueryItem(name:$0.key,value:$0.value)}
  var req = URLRequest(url:url.url!); req.timeoutInterval = 35; req.setValue("text/csv, */*;q=0.5", forHTTPHeaderField:"Accept")
- let (data,response) = try await URLSession.shared.data(for:req)
+ let (data,response) = try await NetworkRetry.data(for:req)
  guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw ProbeError("HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)") }
  guard let body = String(data:data,encoding:.utf8), !body.trimmingCharacters(in:.whitespacesAndNewlines).hasPrefix("<") else { throw ProbeError("Not CSV") }
  let rows = try csv(body); guard let header = rows.first else { throw ProbeError("Empty CSV") }
