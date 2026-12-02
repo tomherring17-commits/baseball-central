@@ -91,6 +91,14 @@ func unexplainedAdditions(_ previous: Snapshot, _ baseline: [Int:Member], _ move
   return Set(events.filter{$0.date?.hasPrefix(day) == true}.compactMap{membership($0,teams)}) != ["team:\(member.team)"]
  }.map(\.id).sorted()
 }
+// Narrow delayed-signing exception for the configured December 2026 dispute.
+// Date-only transactions on the lockout start day are not sufficient evidence.
+func delayedPreLockoutSigning(_ member: Member, _ moves: [Move], _ teams: Set<Int>, since: String, lockoutDay: String) -> Bool {
+ let events = moves.filter { $0.person?.id == member.id && ($0.date ?? "").count == 10 && membership($0,teams) != nil }
+ guard let day = events.compactMap(\.date).max(), day < since, day < lockoutDay else { return false }
+ let latest = events.filter { $0.date == day }
+ return Set(latest.compactMap { membership($0,teams) }) == ["team:\(member.team)"] && latest.allSatisfy { $0.typeDesc == "Signed as Free Agent" }
+}
 // Record official roster membership as confirmation of a pending team assignment.
 // Do not infer contract terms or cancellation from missing reports.
 func confirmRosterMembership(_ baseline:[Int:Member], _ history:[Evidence], _ moves:[Move], _ teams:Set<Int>, today:String, requireTransaction:Bool = false) -> [Evidence] {
@@ -181,6 +189,14 @@ precondition(unexplainedAdditions(emptyFixture,base,[],[1,2],since:"2026-12-01")
 precondition(unexplainedAdditions(emptyFixture,b.0,[transfer],[1,2],since:"2026-12-01").isEmpty)
 precondition(unexplainedAdditions(previousFixture,base,[],[1,2],since:"2026-12-01").isEmpty)
 print("PASS lockout addition protection fixtures")
+let delayed = Move(id:102,person:Person(id:10,fullName:"Sample"),fromTeam:nil,toTeam:Club(id:2,name:"B"),date:"2026-12-01",typeDesc:"Signed as Free Agent",description:"Signed free agent")
+precondition(delayedPreLockoutSigning(b.0[10]!,[delayed],[1,2],since:"2026-12-02",lockoutDay:"2026-12-02"))
+precondition(!delayedPreLockoutSigning(base[10]!,[delayed],[1,2],since:"2026-12-02",lockoutDay:"2026-12-02"))
+precondition(!delayedPreLockoutSigning(b.0[10]!,[delayed,departure],[1,2],since:"2026-12-02",lockoutDay:"2026-12-02"))
+precondition(!delayedPreLockoutSigning(b.0[10]!,[],[1,2],since:"2026-12-02",lockoutDay:"2026-12-02"))
+precondition(!delayedPreLockoutSigning(b.0[10]!,[delayed],[1,2],since:"2026-12-03",lockoutDay:"2026-12-01"))
+print("PASS delayed pre-lockout signing fixtures")
+
 
 let promoted=confirmRosterMembership(b.0,[p],[],[1,2],today:"2026-12-02")
 precondition(promoted.count == 2 && promoted.last?.status == "confirmed")
@@ -233,7 +249,14 @@ do {
  if FileManager.default.fileExists(atPath:cache.path) {
   let previous=try JSONDecoder().decode(Snapshot.self,from:Data(contentsOf:cache))
   let missing=unexplainedChanges(previous,baseline,moves.transactions,Set(clubs.teams.map(\.id)),since:fmt.string(from:previous.updated))
-  let additions = mode == "normal" ? [] : unexplainedAdditions(previous,baseline,moves.transactions,Set(clubs.teams.map(\.id)),since:fmt.string(from:previous.updated))
+  let teamIDs = Set(clubs.teams.map(\.id))
+  let since = fmt.string(from:previous.updated)
+  let candidates = mode == "normal" ? [] : unexplainedAdditions(previous,baseline,moves.transactions,teamIDs,since:since)
+  let additions = candidates.filter { id in
+   guard mode == "lockout" || mode == "recovery", let member = baseline[id], delayedPreLockoutSigning(member,moves.transactions,teamIDs,since:since,lockoutDay:"2026-12-02") else { return true }
+   print("DELAYED PRE-LOCKOUT SIGNING: \(id) \(member.name) team \(member.team)")
+   return false
+  }
   print("LOCKOUT ADDITION GUARD: \(mode == "normal" ? "inactive" : "active"); unexplained additions: \(additions.count)")
   if !additions.isEmpty {
    print("ROSTER PROTECTION: unexplained additions \(additions); retaining previous generation")
