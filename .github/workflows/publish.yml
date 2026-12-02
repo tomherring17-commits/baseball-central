@@ -54,35 +54,73 @@ jobs:
 
       - name: Determine labour operating mode
         run: |
-          state="$RUNNER_TEMP/labour-status.json"
-          if [ -f depth-cache/labour-status.json ]; then
-            cp depth-cache/labour-status.json "$state"
-          fi
-          if timeout 180s python3 labour-status.py --state "$state"; then
-            echo 'Labour detector completed'
-          else
-            echo '::warning::Labour detector failed; using saved state if valid'
-          fi
-          python3 - <<'PY'
-          import os, json, pathlib, datetime, shutil
-          state = pathlib.Path(os.environ['RUNNER_TEMP']) / 'labour-status.json'
-          mode = 'unknown'
-          try:
-              data = json.loads(state.read_text())
+          python3 - <<'PYTHON'
+          import os, json, pathlib, datetime, subprocess, shutil
+          temp = pathlib.Path(os.environ['RUNNER_TEMP'])
+          state = temp / 'labour-status.json'
+          durable = temp / 'baseball-backup' / 'labour-status.json'
+          legacy = pathlib.Path('depth-cache/labour-status.json')
+          def read(path):
+              data = json.loads(path.read_text())
               stamp = datetime.datetime.fromisoformat(data['timestamp'])
               if stamp.tzinfo is None or stamp > datetime.datetime.now(datetime.timezone.utc):
                   raise ValueError('Invalid timestamp')
               if data['status'] not in ('lockout', 'recovery'):
-                  raise ValueError('Unsupported detector status')
-              mode = data['status']
-              pathlib.Path('depth-cache').mkdir(exist_ok=True)
-              shutil.copyfile(state, 'depth-cache/labour-status.json')
-          except (OSError, ValueError, KeyError, TypeError) as exc:
-              print('::warning::No usable labour state: '+str(exc))
+                  raise ValueError('Invalid status')
+              return data, stamp
+          previous = None
+          invalid = False
+          for path in (durable, legacy):
+              if not path.exists(): continue
+              try:
+                  data, stamp = read(path)
+                  if previous is None or (data['status'] == 'recovery' and previous[0]['status'] != 'recovery') or (data['status'] == previous[0]['status'] and stamp > previous[1]):
+                      previous = (data, stamp, path)
+              except (OSError, ValueError, KeyError, TypeError) as exc:
+                  print('::warning::Invalid stored labour state: '+str(exc))
+                  invalid = True
+          mode = 'unknown'
+          if previous:
+              shutil.copyfile(previous[2], state)
+              print('LABOUR STATE RESTORED: '+str(previous[2].name)+' from '+str(previous[2].parent))
+          if previous or not invalid:
+              try:
+                  subprocess.run(['python3','labour-status.py','--state',str(state)], timeout=180, check=True)
+                  data, stamp = read(state)
+                  if previous and (stamp < previous[1] or (previous[0]['status']=='recovery' and data['status']!='recovery')):
+                      raise ValueError('Regressive labour state')
+              except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+                  print('::warning::Detector failed or invalid output: '+str(exc))
+                  if previous:
+                      data = previous[0]
+                      state.write_text(json.dumps(data, indent=2)+'\n')
+                  else:
+                      data = None
+                      state.unlink(missing_ok=True)
+              if data is not None:
+                  mode = data['status']
+                  legacy.parent.mkdir(exist_ok=True)
+                  shutil.copyfile(state, legacy)
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               env.write('BC_LABOUR_MODE='+mode+'\n')
           print('SELECTED LABOUR MODE: '+mode)
-          PY
+          PYTHON
+
+      - name: Save independent labour status
+        run: |
+          state="$RUNNER_TEMP/labour-status.json"
+          if [ "$BC_LABOUR_MODE" = unknown ]; then
+            echo 'No valid labour state to save; existing backup unchanged'
+            exit 0
+          fi
+          cd "$RUNNER_TEMP/baseball-backup"
+          cp "$state" labour-status.json
+          git add -f -- labour-status.json
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Preserve Baseball Central labour status'
+            git push origin HEAD:refs/heads/persistent-data
+          fi
+          echo 'INDEPENDENT LABOUR STATUS SAVED'
 
       - uses: swift-actions/setup-swift@v2
         with:
