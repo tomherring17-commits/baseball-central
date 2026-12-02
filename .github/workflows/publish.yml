@@ -211,6 +211,7 @@ jobs:
           t = target/'refresh-cache/generations'/inner
           for name in ('roster-snapshot.json', 'availability-snapshot.json', 'statistics-snapshot.json', 'transaction-ledger.json', 'refresh-state.json'):
               copy(s/name, t/name)
+          copy(s/'historical-statistics-cache.json', t/'historical-statistics-cache.json', False)
           copy(s/'statistics-partial.json', t/'statistics-partial.json', False)
           for name in ('injury', 'prospect', 'usage', 'ranking', 'optimal-lineup', 'likely-lineup', 'rotation', 'bullpen', 'platoon'):
               copy(source/f'{name}-snapshot.json', target/f'{name}-snapshot.json')
