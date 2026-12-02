@@ -7,7 +7,7 @@ struct Member: Codable {let id:Int;let name:String;let team:Int;let pending:Bool
 struct Roster: Codable {let updated:Date;let projected:[Int:Member]}
 struct Row: Codable {let player:Int;let season:Int;let sport:Int;let group:String;let position:String?;let metrics:[String:Double]}
 struct Profile: Codable {let member:Member;let rows:[Row];let evidenceScore:Double?;let confidence:Double}
-struct Output: Codable {let updated:Date;let rosterUpdated:Date;let profiles:[Int:Profile];let warnings:[String]}
+struct Output: Codable {let updated:Date;let rosterUpdated:Date;let profiles:[Int:Profile];let warnings:[String];let evidenceSeasons:[Int]?}
 struct Stats: Codable {let rosterUpdated:Date;let seasons:[Int]}
 typealias Obj = [String:Any]
 func parse(_ obj:Obj,_ year:Int,_ sport:Int,_ group:String)->[Row] {
@@ -45,6 +45,22 @@ do {
  let statURL=dir.appendingPathComponent(FileManager.default.fileExists(atPath:dir.appendingPathComponent("statistics-snapshot.json").path) ? "statistics-snapshot.json":"statistics-partial.json")
  let stats=try JSONDecoder().decode(Stats.self,from:Data(contentsOf:statURL));guard stats.rosterUpdated==roster.updated,let year=stats.seasons.max() else{throw NSError(domain:"Mismatched roster and statistics",code:2)}
  var all:[Row]=[];var warnings:[String]=[]
+ var collected=Date()
+ let prior = try? JSONDecoder().decode(Output.self,from:Data(contentsOf:URL(fileURLWithPath:"prospect-evidence-input.json")))
+ let reusable = prior.flatMap { old -> Output? in
+  let age=Date().timeIntervalSince(old.updated)
+  guard age >= 0, age < 86400, old.warnings.isEmpty, old.evidenceSeasons == stats.seasons,
+    Set(old.profiles.keys)==Set(roster.projected.keys),
+    old.profiles.allSatisfy({ key, profile in
+      profile.member.id == key && profile.member.team == roster.projected[key]?.team && profile.member.pending == roster.projected[key]?.pending && profile.rows.allSatisfy { $0.player == key && stats.seasons.contains($0.season) && (11...14).contains($0.sport) && ["hitting","pitching","fielding"].contains($0.group) }
+    }), old.profiles.values.contains(where:{ !$0.rows.isEmpty }) else { return nil }
+  return old
+ }
+ if let old=reusable {
+  collected=old.updated;all=old.profiles.values.flatMap{$0.rows}
+  print("PROSPECT CACHE HIT: reuse evidence and rebuild current roster profiles")
+ } else {
+ print("PROSPECT CACHE REFRESH: missing, expired or incompatible evidence")
  for y in stats.seasons {for sport in 11...14 {for group in ["hitting","pitching","fielding"] {do {
  var c=URLComponents(string:"https://statsapi.mlb.com/api/v1/stats")!;c.queryItems=["stats":"season","group":group,"season":String(y),"sportIds":String(sport),"playerPool":"ALL","limit":"10000"].map{URLQueryItem(name:$0.key,value:$0.value)}
  var req=URLRequest(url:c.url!);req.timeoutInterval=35;let(d,r)=try await NetworkRetry.data(for:req);guard (r as? HTTPURLResponse)?.statusCode==200 else{throw NSError(domain:"HTTP failure",code:3)}
@@ -52,10 +68,11 @@ do {
  if rows.count>=10000{warnings.append("Possible truncated feed \(y) \(sport) \(group)")}
  all += rows.filter{roster.projected[$0.player] != nil};print("PASS \(y) sport \(sport) \(group): \(rows.count)")
  }catch{warnings.append("\(y) sport \(sport) \(group): \(error)")}}}}
+ }
  let grouped=Dictionary(grouping:all,by:{$0.player});guard !grouped.isEmpty else{throw NSError(domain:"No matched minor league data",code:5)}
  let profiles=roster.projected.mapValues{m in let rows=grouped[m.id] ?? [];let (score,confidence)=evaluate(rows,year);return Profile(member:m,rows:rows,evidenceScore:score,confidence:confidence)}
  for p in profiles.values.filter({$0.member.team==147 && $0.evidenceScore != nil}).sorted(by:{($0.evidenceScore ?? 0)>($1.evidenceScore ?? 0)}).prefix(15){print("YANKEES \(p.member.name): evidence \(String(format:"%.1f",p.evidenceScore!)), confidence \(String(format:"%.0f",p.confidence*100))%")}
  for w in warnings{print("REVIEW \(w)")};let path=warnings.isEmpty ? "prospect-snapshot.json":"prospect-partial.json"
- try JSONEncoder().encode(Output(updated:Date(),rosterUpdated:roster.updated,profiles:profiles,warnings:warnings)).write(to:URL(fileURLWithPath:path),options:.atomic)
+ try JSONEncoder().encode(Output(updated:collected,rosterUpdated:roster.updated,profiles:profiles,warnings:warnings,evidenceSeasons:stats.seasons)).write(to:URL(fileURLWithPath:path),options:.atomic)
  print("Saved \(path): \(grouped.count)/\(profiles.count) with minor league rows; \(warnings.count) warnings")
 }catch{print("FAIL \(error)");exit(1)}
