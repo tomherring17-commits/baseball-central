@@ -113,7 +113,7 @@ def fetch(url):
 def allowed(url):
     p=urllib.parse.urlparse(url); return p.scheme=='https' and p.hostname in HOSTS
 
-def candidate(title,date,url,now=None):
+def candidate(title,date,url,now=None,lockout_start=START):
     if not allowed(url): return None
     now=now or datetime.datetime.now(datetime.timezone.utc)
     try:
@@ -123,7 +123,7 @@ def candidate(title,date,url,now=None):
             latest=midnight+datetime.timedelta(days=1,hours=12)
             if latest>now: return None
         else: dt=datetime.datetime.fromisoformat(date.replace('Z','+00:00'))
-        if dt.tzinfo is None or dt<=datetime.datetime.fromisoformat(START) or dt>now: return None
+        if dt.tzinfo is None or dt<=datetime.datetime.fromisoformat(lockout_start) or dt>now: return None
     except (ValueError,AttributeError): return None
     t=re.sub(r'\s*\|\s*(?:mlbpa|mlb(?:\.com)?)\s*$','',title.lower()).strip().rstrip('.')
     if re.search(r'\b(could|may|might|would|hope|expected|reportedly|if|proposal|talks|tentative)\b|\?',t): return None
@@ -136,12 +136,12 @@ def update(state,events):
     fresh=[e for e in events if e and datetime.datetime.fromisoformat(e['timestamp'])>datetime.datetime.fromisoformat(state['timestamp'])]
     if state['status']=='lockout' and len({urllib.parse.urlparse(e['source']).hostname for e in fresh})==2:
         newest=max(fresh,key=lambda e:datetime.datetime.fromisoformat(e['timestamp']))
-        return dict(newest,evidence=fresh)
+        return dict(newest,evidence=fresh,lockout_start=state.get("lockout_start",state["timestamp"]))
     return state
 
 def main():
     a=argparse.ArgumentParser(); a.add_argument('--state',default='labour-status.json'); a.add_argument('--self-test',action='store_true'); args=a.parse_args()
-    seed={'status':'lockout','timestamp':START,'source':SEED}
+    seed={'status':'lockout','timestamp':START,'source':SEED,'lockout_start':START}
     if args.self_test:
         d='2026-12-03T10:00:00+00:00'
         # Fixed future-independent fixtures for transition tests.
@@ -167,6 +167,11 @@ def main():
         assert wix_dates([json.dumps(cms)],url,title)==[('Wix matched releaseDate','2026-12-03')]
         print('19 fixture checks passed'); return
     path=pathlib.Path(args.state); state=json.loads(path.read_text()) if path.exists() else seed; events=[]
+    # Migrate legacy state for the configured dispute only.
+    state.setdefault('lockout_start',state['timestamp'] if state['status']=='lockout' else START)
+    start=datetime.datetime.fromisoformat(state['lockout_start'])
+    stamp=datetime.datetime.fromisoformat(state['timestamp'])
+    if start.tzinfo is None or start>stamp or (state['status']=='lockout' and start!=stamp): raise ValueError('Invalid lockout start')
     print('Initial status:',state['status'], '(saved state)' if path.exists() else '(configured seed; not live verification)')
     successful=0; articles=0
     for index in INDEX:
@@ -176,7 +181,7 @@ def main():
             print(f'INDEX OK: {index}; {len(page.links)} links; {len(links)} labour candidates')
             for url in links:
                 try:
-                    p=fetch(url); title,date,date_source=p.article(url); e=candidate(title,date,url)
+                    p=fetch(url); title,date,date_source=p.article(url); e=candidate(title,date,url,lockout_start=state['lockout_start'])
                     articles+=1
                     print('ARTICLE OK:',url)
                     print('  Title:',repr(title))

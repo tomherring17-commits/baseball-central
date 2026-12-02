@@ -224,6 +224,7 @@ func rosterMode(_ value:String?) -> String {
 precondition(rosterMode(nil)=="unknown" && rosterMode("invalid")=="unknown" && rosterMode("lockout")=="lockout" && rosterMode("recovery")=="recovery" && rosterMode("normal")=="normal")
 print("PASS labour mode selection fixtures")
 let mode=rosterMode(ProcessInfo.processInfo.environment["BC_LABOUR_MODE"])
+let lockoutDay=ProcessInfo.processInfo.environment["BC_LOCKOUT_DAY"].flatMap { $0.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil ? $0 : nil }
 let cache=URL(fileURLWithPath:"roster-snapshot.json");let ledgerURL=URL(fileURLWithPath:"transaction-ledger.json")
 if CommandLine.arguments.contains("--cached") {let s=try JSONDecoder().decode(Snapshot.self,from:Data(contentsOf:cache));print("CACHED snapshot from \(s.updated): \(s.clubs.count) teams, \(s.projected.count) projected players; not live");exit(0)}
 if !CommandLine.arguments.contains("--live") {print("Run --live for MLB rosters and existing transaction ledger.");exit(0)}
@@ -253,7 +254,7 @@ do {
   let since = fmt.string(from:previous.updated)
   let candidates = mode == "normal" ? [] : unexplainedAdditions(previous,baseline,moves.transactions,teamIDs,since:since)
   let additions = candidates.filter { id in
-   guard mode == "lockout" || mode == "recovery", let member = baseline[id], delayedPreLockoutSigning(member,moves.transactions,teamIDs,since:since,lockoutDay:"2026-12-02") else { return true }
+   guard mode == "lockout" || mode == "recovery", let day = lockoutDay, let member = baseline[id], delayedPreLockoutSigning(member,moves.transactions,teamIDs,since:since,lockoutDay:day) else { return true }
    print("DELAYED PRE-LOCKOUT SIGNING: \(id) \(member.name) team \(member.team)")
    return false
   }

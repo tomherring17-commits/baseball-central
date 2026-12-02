@@ -24,7 +24,7 @@ class Tests(unittest.TestCase):
     else: p.feed('<meta property="og:title" content="'+title+'"><script>'+json.dumps({'PressReleases':{'record':{'url':urls[i],'releaseDate':dates[i]}}})+'</script>')
    return p
   original=m.candidate
-  def candidate(title,date,url): return original(title,date,url,datetime.datetime(2026,12,8,tzinfo=datetime.timezone.utc))
+  def candidate(title,date,url,lockout_start=m.START): return original(title,date,url,datetime.datetime(2026,12,8,tzinfo=datetime.timezone.utc),lockout_start)
   with patch.object(m,'fetch',fetch),patch.object(m,'candidate',candidate),patch.object(sys,'argv',['labour-status.py','--state',str(self.state)]),redirect_stdout(StringIO()): m.main()
   return json.loads(self.state.read_text())
  def test_both_confirm(self): self.assertEqual(self.run_case(['MLB lockout ends','MLB lockout ends | MLBPA'])['status'],'recovery')
@@ -35,6 +35,12 @@ class Tests(unittest.TestCase):
  def test_outages(self): self.assertEqual(self.run_case([None,None])['status'],'lockout')
  def test_persistence(self):
   first=self.run_case(['MLB lockout ends','MLB lockout ends']); self.assertEqual(first['status'],'recovery'); self.assertEqual(self.run_case([None,None]),first)
+ def test_dynamic_start(self):
+  start='2026-12-05T05:01:00+00:00'
+  self.state.write_text(json.dumps({'status':'lockout','timestamp':start,'source':m.SEED}))
+  self.assertEqual(self.run_case(['MLB lockout ends','MLB lockout ends'])['status'],'lockout')
+  result=self.run_case(['MLB lockout ends','MLB lockout ends'],['2026-12-06T12:00:00Z','2026-12-06'])
+  self.assertEqual(result['status'],'recovery'); self.assertEqual(result['lockout_start'],start)
  def test_alternative_headline(self):
   self.assertEqual(self.run_case(['MLB and MLBPA ratify new collective bargaining agreement','MLB lockout ends'])['status'],'lockout')
 if __name__=='__main__': unittest.main(verbosity=2)
