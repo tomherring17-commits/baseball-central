@@ -1,0 +1,80 @@
+name: Test Baseball Central HTTP Resilience
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  http-resilience:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: '6.0'
+      - name: Run isolated HTTP resilience tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d)
+          trap 'if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || true; fi; rm -rf "$scratch"' EXIT
+          cp Sources/NetworkRetry/*.swift "$scratch/"
+          cd "$scratch"
+          cat > server.py <<'PY'
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+          from collections import Counter
+          import time
+          paths = ['recover','persistent','missing','rate','long','timeout']
+          counts = Counter()
+          class Handler(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  p = self.path.lstrip('/')
+                  if p == 'counts':
+                      self.send_response(200); self.end_headers()
+                      self.wfile.write(','.join(str(counts[x]) for x in paths).encode()); return
+                  counts[p] += 1
+                  n = counts[p]
+                  code = 200
+                  if p == 'persistent' or (p == 'recover' and n == 1): code = 503
+                  if p == 'missing': code = 404
+                  if p in ('rate','long') and n == 1: code = 429
+                  if p == 'timeout' and n == 1: time.sleep(3)
+                  self.send_response(code)
+                  if code == 429: self.send_header('Retry-After', '7' if p == 'rate' else '120')
+                  self.end_headers()
+                  try: self.wfile.write(b'ok')
+                  except (BrokenPipeError, ConnectionResetError): pass
+          server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+          with open('port','w') as f: f.write(str(server.server_port))
+          server.serve_forever()
+          PY
+          cat > Harness.swift <<'SWIFT'
+          import Foundation
+          #if canImport(FoundationNetworking)
+          import FoundationNetworking
+          #endif
+          @main struct Harness {
+              static func main() async throws {
+                  let base = "http://127.0.0.1:" + CommandLine.arguments[1]
+                  for (path, expected, minimum) in [("recover",200,5.0),("persistent",503,50.0),("missing",404,0.0),("rate",200,7.0),("long",429,0.0),("timeout",200,5.0)] {
+                      var request = URLRequest(url: URL(string: base + "/" + path)!)
+                      request.timeoutInterval = path == "timeout" ? 1 : 15
+                      let start = ProcessInfo.processInfo.systemUptime
+                      let (_, response) = try await NetworkRetry.data(for: request)
+                      let elapsed = ProcessInfo.processInfo.systemUptime - start
+                      guard (response as? HTTPURLResponse)?.statusCode == expected, elapsed >= minimum - 0.2 else { fatalError("Unexpected result: \(path) \(elapsed)") }
+                      print("PASS HTTP \(path): status \(expected), elapsed \(elapsed)s")
+                  }
+                  let (data, _) = try await URLSession.shared.data(from: URL(string: base + "/counts")!)
+                  guard String(decoding: data, as: UTF8.self) == "2,4,1,2,1,2" else { fatalError("Unexpected request counts: \(String(decoding: data, as: UTF8.self))") }
+                  print("PASS HTTP retry request counts")
+                  print("PASS isolated HTTP resilience suite")
+              }
+          }
+          SWIFT
+          swiftc -parse-as-library ./*.swift -o harness
+          python3 server.py &
+          pid=$!
+          for i in {1..50}; do [[ -s port ]] && break; sleep 0.1; done
+          test -s port
+          ./harness "$(cat port)"
