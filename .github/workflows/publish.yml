@@ -1,8 +1,12 @@
-
 name: Refresh Baseball Central
 
 on:
   workflow_dispatch:
+    inputs:
+      recovery_test:
+        description: Restore from persistent backup instead of Actions cache
+        type: boolean
+        default: false
   schedule:
     - cron: '23 * * * *'
 
@@ -17,19 +21,36 @@ concurrency:
 
 jobs:
   refresh:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
-
       - name: Restore previous data cache
+        if: inputs.recovery_test != true
         uses: actions/cache/restore@v4
         with:
           path: depth-cache
           key: baseball-central-data-v1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             baseball-central-data-v1-
+
+      - name: Open persistent backup branch
+        run: |
+          git fetch origin persistent-data
+          git worktree add --detach "$RUNNER_TEMP/baseball-backup" FETCH_HEAD
+          if [ -d "$RUNNER_TEMP/baseball-backup/verified-cache" ]; then
+            rm -rf depth-cache
+            cp -R "$RUNNER_TEMP/baseball-backup/verified-cache" depth-cache
+            echo 'Persistent backup restored'
+          elif [ "${{ inputs.recovery_test }}" = true ]; then
+            echo 'No persistent backup exists yet' >&2
+            exit 1
+          else
+            echo 'First backup run; using existing Actions cache if available'
+          fi
 
       - uses: swift-actions/setup-swift@v2
         with:
@@ -44,6 +65,60 @@ jobs:
           mkdir -p site
           cp Published/feed.json site/feed.json
           printf '{"app":"Baseball Central","status":"online"}\n' > site/test.json
+
+      - name: Prepare allowlisted persistent backup
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, shutil, json
+          root = pathlib.Path('depth-cache')
+          dest = pathlib.Path(os.environ['RUNNER_TEMP']) / 'verified-cache-new'
+          def pointer(path, pattern):
+              value = path.read_text().strip()
+              if not re.fullmatch(pattern, value):
+                  raise ValueError(f'Invalid pointer: {path}')
+              return value
+          def copy(src, dst, required=True):
+              if not src.exists() and not required:
+                  return
+              if not src.is_file() or src.is_symlink() or not src.stat().st_size:
+                  raise ValueError(f'Invalid backup file: {src}')
+              if src.suffix == '.json':
+                  json.loads(src.read_bytes())
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copyfile(src, dst)
+          outer = pointer(root/'current', r'stage\.[a-zA-Z0-9]+')
+          source = root/'generations'/outer
+          target = dest/'generations'/outer
+          inner = pointer(source/'refresh-cache/current', r'[a-fA-F0-9-]{36}')
+          s = source/'refresh-cache/generations'/inner
+          t = target/'refresh-cache/generations'/inner
+          for name in ('roster-snapshot.json', 'availability-snapshot.json', 'statistics-snapshot.json', 'transaction-ledger.json', 'refresh-state.json'):
+              copy(s/name, t/name)
+          copy(s/'statistics-partial.json', t/'statistics-partial.json', False)
+          for name in ('injury', 'prospect', 'usage', 'ranking', 'optimal-lineup', 'likely-lineup', 'rotation', 'bullpen', 'platoon'):
+              copy(source/f'{name}-snapshot.json', target/f'{name}-snapshot.json')
+          copy(source/'diagnostics-report.txt', target/'diagnostics-report.txt')
+          if 'VALIDATION: 0 structural errors' not in (target/'diagnostics-report.txt').read_text():
+              raise ValueError('Structural validation failed')
+          for p in (source/'platoon-cache').glob('*.json'):
+              if re.fullmatch(r'\d{4}-[A-Za-z]+\.json', p.name):
+                  copy(p, target/'platoon-cache'/p.name)
+          copy(source/'refresh-cache/current', target/'refresh-cache/current')
+          copy(root/'current', dest/'current')
+          print('Verified backup prepared')
+          PY
+
+      - name: Save persistent backup
+        run: |
+          cd "$RUNNER_TEMP/baseball-backup"
+          rm -rf verified-cache
+          mv "$RUNNER_TEMP/verified-cache-new" verified-cache
+          git add -f -- verified-cache
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update verified Baseball Central backup'
+            git push origin HEAD:refs/heads/persistent-data
+          fi
+          echo 'Persistent backup saved'
 
       - name: Preserve verified data cache
         uses: actions/cache/save@v4
@@ -61,7 +136,6 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-
     steps:
       - name: Deploy validated feed
         id: deployment
