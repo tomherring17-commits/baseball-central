@@ -1,5 +1,5 @@
 """Diagnostic labour monitor; does not modify the Baseball Central feed."""
-import argparse, json, re, pathlib, datetime, urllib.request, urllib.parse
+import argparse, json, re, pathlib, datetime, urllib.request, urllib.parse, sys
 from html.parser import HTMLParser
 
 START='2026-12-02T05:01:00+00:00'
@@ -53,14 +53,27 @@ def main():
         assert candidate('MLB lockout could end',d,INDEX[0]) is None; assert candidate('MLB lockout ends',START,INDEX[0]) is None
         print('6 fixture checks passed'); return
     path=pathlib.Path(args.state); state=json.loads(path.read_text()) if path.exists() else seed; events=[]
+    print('Initial status:',state['status'], '(saved state)' if path.exists() else '(configured seed; not live verification)')
+    successful=0; articles=0
     for index in INDEX:
         try:
             page=fetch(index); links=sorted({urllib.parse.urljoin(index,x).split('?')[0] for x in page.links}); links=[x for x in links if allowed(x) and re.search(r'lockout|collective-bargaining|\bcba\b',x,re.I)][:12]
+            successful+=1
+            print(f'INDEX OK: {index}; {len(page.links)} links; {len(links)} labour candidates')
             for url in links:
                 try:
                     p=fetch(url); e=candidate(p.meta.get('og:title',''),p.meta.get('article:published_time',''),url)
-                    if e: events.append(e)
+                    articles+=1
+                    print('ARTICLE OK:',url)
+                    print('  Title:',repr(p.meta.get('og:title','')))
+                    print('  Published:',repr(p.meta.get('article:published_time','')))
+                    if e:
+                        events.append(e); print('  ACCEPTED: recovery candidate')
+                    else: print('  REJECTED: missing/invalid date, stale evidence or no exact recovery headline')
                 except Exception as exc: print('Article unavailable:',url,str(exc))
         except Exception as exc: print('Index unavailable:',index,str(exc))
-    state=update(state,events); path.parent.mkdir(parents=True,exist_ok=True); tmp=path.with_suffix('.tmp'); tmp.write_text(json.dumps(state,indent=2)+'\n'); tmp.replace(path); print(json.dumps(state,indent=2))
+    previous=state; state=update(state,events)
+    print(f'DIAGNOSTICS: {successful}/{len(INDEX)} indexes accessible; {articles} articles retrieved; {len(events)} accepted candidates')
+    print('STATUS CHANGED: corroborated recovery' if state!=previous else 'STATUS RETAINED: no corroborated newer recovery evidence; not fresh verification')
+    path.parent.mkdir(parents=True,exist_ok=True); tmp=path.with_suffix('.tmp'); tmp.write_text(json.dumps(state,indent=2)+'\n'); tmp.replace(path); print(json.dumps(state,indent=2))
 if __name__=='__main__': main()
