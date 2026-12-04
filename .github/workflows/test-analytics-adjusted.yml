@@ -1,0 +1,13 @@
+name: Test Baseball Central Adjusted Analytics
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test adjusted statistics
+        run: python3 analytics-adjusted-test.py
