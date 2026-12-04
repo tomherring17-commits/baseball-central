@@ -1,0 +1,13 @@
+name: Test Baseball Central Run Expectancy
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test run expectancy
+        run: python3 analytics-run-expectancy.py --games 150
