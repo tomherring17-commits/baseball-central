@@ -1,0 +1,56 @@
+name: Test Baseball Savant Percentiles
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Verify percentile data
+        run: |
+          python3 - <<'PYTHON'
+          import csv
+          import io
+          import urllib.request
+          import datetime
+
+          year = datetime.date.today().year
+
+          for season in range(year - 2, year + 1):
+              for group in ("batter", "pitcher"):
+                  url = (
+                      "https://baseballsavant.mlb.com/"
+                      "leaderboard/percentile-rankings"
+                      f"?type={group}&year={season}&csv=true"
+                  )
+
+                  print(f"\nSEASON: {season} | {group}")
+
+                  request = urllib.request.Request(
+                      url,
+                      headers={"User-Agent": "Mozilla/5.0"}
+                  )
+
+                  with urllib.request.urlopen(
+                      request, timeout=30
+                  ) as response:
+                      raw = response.read().decode("utf-8-sig")
+
+                  reader = csv.DictReader(io.StringIO(raw))
+                  rows = list(reader)
+
+                  if not rows or raw.lstrip().startswith("<"):
+                      raise ValueError("No valid percentile CSV")
+
+                  print("COLUMNS:", reader.fieldnames)
+                  print("PLAYERS:", len(rows))
+                  print("SAMPLE:", rows[0])
+
+          print("PASS SAVANT PERCENTILE SOURCE")
+          PYTHON
