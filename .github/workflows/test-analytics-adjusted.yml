@@ -1,13 +1,24 @@
 name: Test Baseball Central Adjusted Analytics
+
 on:
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
-  verify:
+  test-adjusted:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate seasonal constants
+        run: |
+          python3 analytics-constants.py --output /tmp/analytics-constants.json
+
       - name: Test adjusted statistics
-        run: python3 analytics-adjusted-test.py
+        run: |
+          python3 analytics-adjusted-test.py --constants /tmp/analytics-constants.json
