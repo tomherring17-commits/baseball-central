@@ -1,4 +1,6 @@
 import datetime
+import html as html_lib
+from collections import Counter
 import json
 import re
 import urllib.request
@@ -10,25 +12,44 @@ TEAMS = set(range(108, 122)) | set(range(133, 148)) | {158}
 def extract(html, year, rolling):
     decoder = json.JSONDecoder()
     rows = {}
+    rejected = Counter()
+    candidates = 0
+    # Decode individual JSON objects without assuming a JS variable name.
+    html = html_lib.unescape(html)
     for match in re.finditer(r'\{\s*"', html):
         try:
             row, _ = decoder.raw_decode(html, match.start())
-            if not isinstance(row, dict) or not {'venue_id', 'main_team_id', 'index_runs', 'index_woba', 'key_year'} <= row.keys():
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or 'venue_id' not in row:
+            continue
+        candidates += 1
+        if candidates == 1:
+            print('FIRST VENUE OBJECT:', json.dumps(row), flush=True)
+        try:
+            if int(row['key_year']) != year:
+                rejected['season mismatch'] += 1
                 continue
-            if int(row['key_year']) != year or int(row.get('key_rolling', row.get('rolling', 0))) != rolling:
+            windows = [v for k, v in row.items() if k.lower().endswith('rolling')]
+            if not windows or any(int(v) != rolling for v in windows):
+                rejected['missing or mismatched rolling window'] += 1
                 continue
-            if row.get('key_bat_side') != 'All' or int(row.get('sport_id', 0)) != 1:
+            if row['key_bat_side'].lower() != 'all' or int(row['sport_id']) != 1:
+                rejected['side or sport mismatch'] += 1
                 continue
             venue, team = int(row['venue_id']), int(row['main_team_id'])
             runs, woba, pa = float(row['index_runs']), float(row['index_woba']), int(row['n_pa'])
             if team not in TEAMS or not (0 < runs < 300 and 0 < woba < 300 and pa > 0):
+                rejected['invalid team or values'] += 1
                 continue
             record = dict(venue=venue, team=team, name=row['venue_name'], runs=runs, woba=woba, pa=pa)
             if venue in rows and rows[venue] != record:
                 raise RuntimeError(f'Conflicting venue {venue}')
             rows[venue] = record
-        except (ValueError, KeyError, TypeError):
-            continue
+        except (ValueError, KeyError, TypeError) as exc:
+            rejected[f'{type(exc).__name__}: {exc}'] += 1
+    print('VENUE CANDIDATES:', candidates)
+    print('REJECTION REASONS:', dict(rejected))
     return list(rows.values())
 
 
@@ -40,6 +61,7 @@ def fetch(year, rolling):
 
 
 def main():
+    failures = []
     for year in range(2024, datetime.date.today().year + 1):
         coverage = set()
         for rolling in (3, 1):
@@ -53,7 +75,9 @@ def main():
         print(f'COMBINED COVERAGE {year}: {len(coverage)}/30')
         print('UNRESOLVED TEAM IDS:', sorted(TEAMS - coverage))
         if not coverage:
-            raise RuntimeError(f'No valid park factors for {year}')
+            failures.append(year)
+    if failures:
+        raise RuntimeError(f'No valid park factors for {failures}')
     print('PARK FACTOR EXTRACTION COMPLETE — coverage review required')
 
 if __name__ == '__main__':
