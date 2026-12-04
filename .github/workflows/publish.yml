@@ -201,6 +201,10 @@ jobs:
       - name: Publish verified Statcast statistics
         run: python3 publish-statcast.py
 
+      - name: Publish verified Savant percentiles
+        continue-on-error: true
+        run: python3 publish-percentiles.py
+
       - name: Prepare allowlisted persistent backup
         run: |
           python3 - <<'PY'
@@ -251,6 +255,7 @@ jobs:
           rm -rf verified-cache
           mv "$RUNNER_TEMP/verified-cache-new" verified-cache
           git add -f -- verified-cache
+          if [ -s percentiles.json ]; then git add -f -- percentiles.json; fi
           if ! git diff --cached --quiet; then
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update verified Baseball Central backup'
             git push origin HEAD:refs/heads/persistent-data
