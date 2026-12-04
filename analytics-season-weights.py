@@ -35,7 +35,16 @@ def extract(plays):
             matchup=p.get('matchup',{})
             if new<3 and any(k in matchup for k in ('postOnFirst','postOnSecond','postOnThird')):
                 post={matchup[k]['id']:i for i,k in enumerate(('postOnFirst','postOnSecond','postOnThird'),1) if matchup.get(k)}
-                                if post != bases:                     raise ValueError(                         'Post-play occupancy mismatch: ' +                         json.dumps({                             'inning': inning,                             'side': side,                             'atBatIndex': p['about'].get('atBatIndex'),                             'event': p['result'].get('eventType'),                             'before': before,                             'priorBases': prior,                             'calculatedBases': bases,                             'reportedBases': post,                             'outs': new,                             'runners': moves,                             'playEvents': p.get('playEvents', [])                         })                     )
+                if post != bases:
+                    raise ValueError('Post-play occupancy mismatch: ' + json.dumps({
+                        'inning': inning, 'side': side,
+                        'atBatIndex': p['about'].get('atBatIndex'),
+                        'event': p['result'].get('eventType'),
+                        'before': before, 'priorBases': prior,
+                        'calculatedBases': bases, 'reportedBases': post,
+                        'outs': new, 'runners': moves,
+                        'playEvents': p.get('playEvents', [])
+                    }))
             after=(new,sum(1<<(b-1) for b in bases.values())); temp.append((before,after,runs,p['result']['eventType'],final-score)); score+=runs; outs=new
         if score!=final: raise ValueError('Half score mismatch')
         rows.extend(temp)
