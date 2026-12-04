@@ -1,0 +1,15 @@
+name: Test Baseball Central Player Analytics
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Calculate seasonal constants
+        run: python3 analytics-constants.py --output /tmp/analytics-constants.json
+      - name: Test player analytics
+        run: python3 analytics-player-test.py --constants /tmp/analytics-constants.json
