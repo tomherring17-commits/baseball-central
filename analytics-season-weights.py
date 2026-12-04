@@ -18,8 +18,13 @@ def extract(plays):
             before=(outs,sum(1<<(b-1) for b in bases.values()))
             moves=p.get('runners',[]); runs=p['result'][key]-score
             if runs<0 or runs!=sum(bool(r['details'].get('isScoringEvent')) for r in moves): raise ValueError('Scoring mismatch')
+            prior=bases.copy()
             for r in moves:
                 m=r['movement']; rid=r['details']['runner']['id']; end=m.get('end')
+                start=m.get("originBase") or m.get("start")
+                if start in ("1B","2B","3B"):
+                    for occupant in prior:
+                        if prior[occupant]==int(start[0]) and bases.get(occupant)==prior[occupant]: bases.pop(occupant,None)
                 bases.pop(rid,None)
                 if not m.get('isOut') and end in ('1B','2B','3B'): bases[rid]=int(end[0])
             new=p['count']['outs']
@@ -36,6 +41,15 @@ def extract(plays):
         rows.extend(temp)
     return rows,excluded
 
+def substitution_fixture():
+    def move(rid,start,end,out=False):
+        return {'movement':{'originBase':start,'start':start,'end':end,'isOut':out},'details':{'runner':{'id':rid},'isScoringEvent':False}}
+    def play(outs,event,moves,post=None):
+        return {'about':{'inning':8,'halfInning':'bottom'},'count':{'outs':outs},'result':{'eventType':event,'homeScore':0,'awayScore':0},'runners':moves,'matchup':{'postOnFirst':{'id':post}} if post else {}}
+    rows,_=extract([play(0,'single',[move(660766,None,'1B')],660766),play(1,'strikeout',[],660766),play(2,'force_out',[move(671117,'1B',None,True),move(671277,None,'1B')],671277),play(3,'field_out',[])])
+    assert rows[2][:2]==((1,1),(2,1))
+    print('PASS pinch-runner substitution fixture')
+
 def scale(weights,h,obp):
     counts={'walk':h['baseOnBalls']-h['intentionalWalks'],'hit_by_pitch':h['hitByPitch'],'single':h['hits']-h['doubles']-h['triples']-h['homeRuns'],'double':h['doubles'],'triple':h['triples'],'home_run':h['homeRuns']}
     den=h['atBats']+counts['walk']+h['hitByPitch']+h['sacFlies']; raw=sum(weights[e]*counts[e] for e in EVENTS)/den
@@ -43,7 +57,8 @@ def scale(weights,h,obp):
     return factor,{e:weights[e]*factor for e in EVENTS}
 
 def main():
-    p=argparse.ArgumentParser(); p.add_argument('--constants'); p.add_argument('--diagnose-game',type=int); p.add_argument('--cache',default='run-weight-cache-v2'); p.add_argument('--output',default='season-weights.json'); a=p.parse_args(); old.fixture()
+    p=argparse.ArgumentParser(); p.add_argument('--self-test',action='store_true'); p.add_argument('--constants'); p.add_argument('--diagnose-game',type=int); p.add_argument('--cache',default='run-weight-cache-v3'); p.add_argument('--output',default='season-weights.json'); a=p.parse_args(); old.fixture(); substitution_fixture()
+    if a.self_test: return
     if a.diagnose_game:
         rows,excluded=extract(old.get(f'game/{a.diagnose_game}/playByPlay')['allPlays'])
         print('PASS GAME DIAGNOSTIC',a.diagnose_game,len(rows),dict(excluded)); return
