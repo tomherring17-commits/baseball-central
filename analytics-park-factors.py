@@ -30,9 +30,13 @@ def extract(html, year, rolling):
             if int(row['key_year']) != year:
                 rejected['season mismatch'] += 1
                 continue
-            windows = [v for k, v in row.items() if k.lower().endswith('rolling')]
-            if not windows or any(int(v) != rolling for v in windows):
-                rejected['missing or mismatched rolling window'] += 1
+            # Savant supplies year_range; other rolling fields may be
+            # metadata rather than the requested window length.
+            label = str(row.get('year_range', '')).strip()
+            years = [int(v) for v in re.findall(r'\b(?:19|20)\d{2}\b', label)]
+            expected = [year] if rolling == 1 else [year - rolling + 1, year]
+            if years != expected:
+                rejected[f'year_range mismatch: {label!r}; expected {expected}'] += 1
                 continue
             if row['key_bat_side'].lower() != 'all' or int(row['sport_id']) != 1:
                 rejected['side or sport mismatch'] += 1
