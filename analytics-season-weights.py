@@ -23,7 +23,9 @@ def extract(plays):
                 bases.pop(rid,None)
                 if not m.get('isOut') and end in ('1B','2B','3B'): bases[rid]=int(end[0])
             new=p['count']['outs']
-            if not outs<=new<=3 or len(set(bases.values()))!=len(bases): raise ValueError('Invalid base/out state')
+            if not outs<=new<=3 or (new<3 and len(set(bases.values()))!=len(bases)):
+                raise ValueError('Invalid base/out state: '+json.dumps({'inning':inning,'side':side,'atBatIndex':p['about'].get('atBatIndex'),'event':p['result'].get('eventType'),'before':before,'newOuts':new,'bases':bases,'runners':moves,'matchup':p.get('matchup',{})}))
+            if new==3: bases.clear()
             # Cross-check against MLB post-play occupancy when supplied.
             matchup=p.get('matchup',{})
             if new<3 and any(k in matchup for k in ('postOnFirst','postOnSecond','postOnThird')):
@@ -41,7 +43,11 @@ def scale(weights,h,obp):
     return factor,{e:weights[e]*factor for e in EVENTS}
 
 def main():
-    p=argparse.ArgumentParser(); p.add_argument('--constants',required=True); p.add_argument('--cache',default='run-weight-cache-v1'); p.add_argument('--output',default='season-weights.json'); a=p.parse_args(); old.fixture()
+    p=argparse.ArgumentParser(); p.add_argument('--constants'); p.add_argument('--diagnose-game',type=int); p.add_argument('--cache',default='run-weight-cache-v2'); p.add_argument('--output',default='season-weights.json'); a=p.parse_args(); old.fixture()
+    if a.diagnose_game:
+        rows,excluded=extract(old.get(f'game/{a.diagnose_game}/playByPlay')['allPlays'])
+        print('PASS GAME DIAGNOSTIC',a.diagnose_game,len(rows),dict(excluded)); return
+    if not a.constants: p.error('--constants required')
     constants=json.loads(pathlib.Path(a.constants).read_text())['seasons']; cache=pathlib.Path(a.cache); cache.mkdir(exist_ok=True); output={}
     for year,season in sorted(constants.items()):
         schedule=old.get(f'schedule?sportId=1&season={year}&gameType=R'); ids=sorted({g['gamePk'] for d in schedule['dates'] for g in d['games'] if g['status']['abstractGameState']=='Final'})
