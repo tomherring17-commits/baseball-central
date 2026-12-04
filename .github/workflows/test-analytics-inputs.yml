@@ -1,0 +1,153 @@
+name: Test Baseball Central Analytics
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Verify analytics inputs
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import urllib.request
+          import urllib.parse
+          import datetime
+          from fractions import Fraction
+
+          def fetch(path, **params):
+              url = (
+                  "https://statsapi.mlb.com/api/v1/"
+                  + path + "?"
+                  + urllib.parse.urlencode(params)
+              )
+              with urllib.request.urlopen(url, timeout=45) as r:
+                  return json.load(r)
+
+          def innings(value):
+              whole, _, outs = str(value).partition(".")
+              outs = int(outs or "0")
+              if outs not in (0, 1, 2):
+                  raise ValueError("Invalid innings")
+              return Fraction(int(whole)) + Fraction(outs, 3)
+
+          year = datetime.date.today().year
+          expected = set(range(108, 122)) | set(range(133, 148)) | {158}
+
+          hitting = [
+              "plateAppearances", "atBats", "hits",
+              "doubles", "triples", "homeRuns",
+              "baseOnBalls", "intentionalWalks",
+              "hitByPitch", "sacFlies", "strikeOuts",
+              "runs", "totalBases"
+          ]
+
+          pitching = [
+              "earnedRuns", "homeRuns",
+              "baseOnBalls", "hitByPitch", "strikeOuts"
+          ]
+
+          verified = 0
+
+          for season in range(year - 2, year + 1):
+              print(f"\nSEASON: {season}")
+              totals = {}
+
+              for group, fields in [
+                  ("hitting", hitting),
+                  ("pitching", pitching)
+              ]:
+                  data = fetch(
+                      "teams/stats",
+                      stats="season",
+                      group=group,
+                      season=season,
+                      sportIds=1,
+                      gameType="R"
+                  )
+
+                  rows = [
+                      row
+                      for block in data["stats"]
+                      for row in block["splits"]
+                  ]
+
+                  if not rows:
+                      print(f"NO DATA: {season} {group}")
+                      continue
+
+                  ids = [r["team"]["id"] for r in rows]
+
+                  if len(ids) != 30 or set(ids) != expected:
+                      raise ValueError("Incomplete team coverage")
+
+                  stats = [r["stat"] for r in rows]
+
+                  missing = [
+                      f for f in fields
+                      if any(f not in s for s in stats)
+                  ]
+
+                  if missing:
+                      raise ValueError(
+                          f"{group} missing fields: {missing}"
+                      )
+
+                  t = {
+                      f: sum(int(s[f]) for s in stats)
+                      for f in fields
+                  }
+
+                  if group == "pitching":
+                      t["IP"] = sum(
+                          innings(s["inningsPitched"])
+                          for s in stats
+                      )
+
+                  totals[group] = t
+
+                  print(f"PASS {group}: 30 teams")
+                  print("FIELDS:", sorted(stats[0]))
+                  print("TOTALS:", t)
+
+              if len(totals) != 2:
+                  continue
+
+              h = totals["hitting"]
+              p = totals["pitching"]
+
+              if h["plateAppearances"] <= 0 or p["IP"] <= 0:
+                  print("SEASON NOT STARTED")
+                  continue
+
+              lg_era = 9 * p["earnedRuns"] / p["IP"]
+
+              fip_constant = lg_era - (
+                  13 * p["homeRuns"]
+                  + 3 * (p["baseOnBalls"] + p["hitByPitch"])
+                  - 2 * p["strikeOuts"]
+              ) / p["IP"]
+
+              print(f"LEAGUE ERA: {float(lg_era):.3f}")
+              print(f"FIP CONSTANT: {float(fip_constant):.4f}")
+              print(
+                  f"RUNS PER PA: "
+                  f"{h['runs']/h['plateAppearances']:.5f}"
+              )
+
+              verified += 1
+
+          if verified == 0:
+              raise ValueError("No verified seasons")
+
+          print(
+              f"\nPASS ANALYTICS INPUTS: "
+              f"{verified} seasons"
+          )
+          PYTHON
