@@ -1,0 +1,13 @@
+name: Test Baseball Central Stadium Exposure
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test stadium exposure
+        run: python3 analytics-exposure-test.py
