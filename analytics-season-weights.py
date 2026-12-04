@@ -35,7 +35,7 @@ def extract(plays):
             matchup=p.get('matchup',{})
             if new<3 and any(k in matchup for k in ('postOnFirst','postOnSecond','postOnThird')):
                 post={matchup[k]['id']:i for i,k in enumerate(('postOnFirst','postOnSecond','postOnThird'),1) if matchup.get(k)}
-                if post != bases:
+                if sorted(post.values()) != sorted(bases.values()):
                     raise ValueError('Post-play occupancy mismatch: ' + json.dumps({
                         'inning': inning, 'side': side,
                         'atBatIndex': p['about'].get('atBatIndex'),
@@ -45,6 +45,7 @@ def extract(plays):
                         'outs': new, 'runners': moves,
                         'playEvents': p.get('playEvents', [])
                     }))
+                bases = post
             after=(new,sum(1<<(b-1) for b in bases.values())); temp.append((before,after,runs,p['result']['eventType'],final-score)); score+=runs; outs=new
         if score!=final: raise ValueError('Half score mismatch')
         rows.extend(temp)
@@ -58,6 +59,18 @@ def substitution_fixture():
     rows,_=extract([play(0,'single',[move(660766,None,'1B')],660766),play(1,'strikeout',[],660766),play(2,'force_out',[move(671117,'1B',None,True),move(671277,None,'1B')],671277),play(3,'field_out',[])])
     assert rows[2][:2]==((1,1),(2,1))
     print('PASS pinch-runner substitution fixture')
+    rows,_=extract([play(0,'single',[move(671277,None,'1B')],671277),play(1,'strikeout',[],671277),play(2,'field_out',[],683083),play(3,'force_out',[move(683083,'1B',None,True)])])
+    assert rows[2][:2]==((1,1),(2,1))
+    print('PASS stationary runner identity change fixture')
+    bad=play(1,'field_out',[],683083)
+    bad['matchup']={'postOnSecond':{'id':683083}}
+    try:
+        extract([play(0,'single',[move(671277,None,'1B')],671277),bad,play(3,'field_out',[])])
+    except ValueError as e:
+        assert 'Post-play occupancy mismatch' in str(e)
+    else:
+        raise AssertionError('Genuine occupancy mismatch accepted')
+    print('PASS genuine occupancy mismatch rejection fixture')
 
 def scale(weights,h,obp):
     counts={'walk':h['baseOnBalls']-h['intentionalWalks'],'hit_by_pitch':h['hitByPitch'],'single':h['hits']-h['doubles']-h['triples']-h['homeRuns'],'double':h['doubles'],'triple':h['triples'],'home_run':h['homeRuns']}
@@ -66,7 +79,7 @@ def scale(weights,h,obp):
     return factor,{e:weights[e]*factor for e in EVENTS}
 
 def main():
-    p=argparse.ArgumentParser(); p.add_argument('--self-test',action='store_true'); p.add_argument('--constants'); p.add_argument('--diagnose-game',type=int); p.add_argument('--cache',default='run-weight-cache-v3'); p.add_argument('--output',default='season-weights.json'); a=p.parse_args(); old.fixture(); substitution_fixture()
+    p=argparse.ArgumentParser(); p.add_argument('--self-test',action='store_true'); p.add_argument('--constants'); p.add_argument('--diagnose-game',type=int); p.add_argument('--cache',default='run-weight-cache-v4'); p.add_argument('--output',default='season-weights.json'); a=p.parse_args(); old.fixture(); substitution_fixture()
     if a.self_test: return
     if a.diagnose_game:
         rows,excluded=extract(old.get(f'game/{a.diagnose_game}/playByPlay')['allPlays'])
