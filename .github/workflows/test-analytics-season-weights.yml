@@ -1,0 +1,29 @@
+name: Test Baseball Central Full Season Weights
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: run-weight-cache-v1
+          key: run-weight-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: run-weight-v1-
+      - name: Generate seasonal constants
+        run: python3 analytics-constants.py --output /tmp/analytics-constants.json
+      - name: Calculate full season weights
+        run: python3 analytics-season-weights.py --constants /tmp/analytics-constants.json
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: run-weight-cache-v1
+          key: run-weight-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: season-weights
+          path: season-weights.json
