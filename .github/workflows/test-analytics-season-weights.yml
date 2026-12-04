@@ -9,13 +9,15 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - name: Diagnose problematic game
-        run: python3 analytics-season-weights.py --diagnose-game 744796
+      - name: Diagnose problematic games
+        run: |
+          python3 analytics-season-weights.py --diagnose-game 744796
+          python3 analytics-season-weights.py --diagnose-game 744814
       - uses: actions/cache/restore@v4
         with:
-          path: run-weight-cache-v3
-          key: run-weight-v3-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: run-weight-v3-
+          path: run-weight-cache-v4
+          key: run-weight-v4-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: run-weight-v4-
       - name: Generate seasonal constants
         run: python3 analytics-constants.py --output /tmp/analytics-constants.json
       - name: Calculate full season weights
@@ -23,13 +25,9 @@ jobs:
       - uses: actions/cache/save@v4
         if: always()
         with:
-          path: run-weight-cache-v3
-          key: run-weight-v3-${{ github.run_id }}-${{ github.run_attempt }}
+          path: run-weight-cache-v4
+          key: run-weight-v4-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         with:
           name: season-weights
           path: season-weights.json
-      - name: Diagnose problematic games
-        run: |
-          python3 analytics-season-weights.py --diagnose-game 744796
-          python3 analytics-season-weights.py --diagnose-game 744814
