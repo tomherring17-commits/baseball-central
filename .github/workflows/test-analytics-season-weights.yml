@@ -27,3 +27,5 @@ jobs:
         with:
           name: season-weights
           path: season-weights.json
+      - name: Diagnose problematic game
+        run: python3 analytics-season-weights.py --diagnose-game 744796
