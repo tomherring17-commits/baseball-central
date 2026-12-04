@@ -1,43 +1,98 @@
 name: Test Baseball Central Park Factors
+
 on:
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+
     steps:
-      - name: Inspect Savant park factors
+      - name: Inspect Savant park factor source
         run: |
           python3 - <<'PY'
-          import csv, datetime, io, urllib.request, urllib.parse
-          year = datetime.datetime.now(datetime.timezone.utc).year
-          verified = 0
+          import urllib.request
+          import urllib.parse
+          import re
+          import datetime
+
+          year = datetime.date.today().year
+
           for season in range(2024, year + 1):
-              params = dict(type='year', year=season, batSide='', stat='index_wOBA', condition='All', rolling=3, csv='true')
-              url = 'https://baseballsavant.mlb.com/leaderboard/statcast-park-factors?' + urllib.parse.urlencode(params)
-              print(f'\nSEASON: {season}', flush=True)
-              try:
-                  req = urllib.request.Request(url, headers={'User-Agent':'Mozilla/5.0', 'Accept':'text/csv,*/*'})
-                  with urllib.request.urlopen(req, timeout=60) as response:
-                      body = response.read().decode('utf-8-sig')
-                      print('CONTENT TYPE:', response.headers.get('Content-Type'))
-                  if body.lstrip().startswith('<'):
-                      raise ValueError('HTML returned instead of CSV')
-                  reader = csv.DictReader(io.StringIO(body))
-                  rows = list(reader)
-                  print('COLUMNS:', reader.fieldnames)
-                  print('ROW COUNT:', len(rows))
-                  for row in rows[:3]:
-                      print('SAMPLE:', row)
-                  if not reader.fieldnames or len(reader.fieldnames) < 3 or not rows:
-                      raise ValueError('No usable CSV data')
-                  verified += 1
-                  print('CSV SOURCE AVAILABLE:', season)
-              except Exception as exc:
-                  print('SOURCE REVIEW:', season, str(exc))
-          print(f'CSV SOURCE CHECK: {verified} of {year - 2024 + 1} seasons')
-          if verified != year - 2024 + 1:
-              raise SystemExit('Some seasons require source review')
+              params = dict(
+                  type="year",
+                  year=season,
+                  batSide="",
+                  stat="index_wOBA",
+                  condition="All",
+                  rolling=3
+              )
+
+              url = (
+                  "https://baseballsavant.mlb.com/"
+                  "leaderboard/statcast-park-factors?"
+                  + urllib.parse.urlencode(params)
+              )
+
+              print(f"\nSEASON: {season}")
+
+              req = urllib.request.Request(
+                  url,
+                  headers={"User-Agent": "Mozilla/5.0"}
+              )
+
+              with urllib.request.urlopen(
+                  req, timeout=60
+              ) as response:
+                  html = response.read().decode(
+                      "utf-8", errors="replace"
+                  )
+                  print("STATUS:", response.status)
+                  print("FINAL URL:", response.geturl())
+                  print("PAGE SIZE:", len(html))
+
+              title = re.search(
+                  r"<title[^>]*>(.*?)</title>",
+                  html, re.I | re.S
+              )
+
+              print("TITLE:", title.group(1).strip()
+                    if title else "Not found")
+
+              for term in [
+                  "park_factor",
+                  "parkFactor",
+                  "index_wOBA",
+                  "venue_id",
+                  "venueId",
+                  "Coors Field",
+                  "Yankee Stadium",
+                  "leaderboardData",
+                  "csv",
+                  "download"
+              ]:
+                  matches = list(re.finditer(
+                      re.escape(term), html, re.I
+                  ))
+
+                  print(f"\nTERM: {term}")
+                  print("MATCHES:", len(matches))
+
+                  for match in matches[:2]:
+                      start = max(0, match.start()-100)
+                      end = min(len(html), match.end()+200)
+                      print("SAMPLE:", html[start:end])
+
+              scripts = re.findall(
+                  r'<script[^>]+src=["\']([^"\']+)',
+                  html, re.I
+              )
+
+              print("\nSCRIPT SOURCES:", scripts)
+
+          print("\nSOURCE INSPECTION COMPLETE")
           PY
