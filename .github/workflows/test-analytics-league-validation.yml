@@ -1,0 +1,22 @@
+name: Test Baseball Central League Validation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate seasonal constants
+        run: python3 analytics-constants.py --output /tmp/analytics-constants.json
+      - name: Validate league analytics
+        run: python3 analytics-league-validation.py --constants /tmp/analytics-constants.json
+      - name: Upload validation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: league-validation
+          path: league-validation.json
+          if-no-files-found: ignore
