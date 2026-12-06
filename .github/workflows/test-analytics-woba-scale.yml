@@ -1,0 +1,13 @@
+name: Test Baseball Central wOBA Scale
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect processed event values
+        run: python3 analytics-woba-scale.py
