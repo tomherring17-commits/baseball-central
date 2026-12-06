@@ -63,6 +63,8 @@ def main():
             print(year,group,json.dumps(out[group]),flush=True)
             if diff:issues.append(f'{year} {group} totals differ')
             if group=='hitting':hit=rows
+            elif 'earnedRuns' in diff:
+                print('EARNED RUN REVIEW:',year,json.dumps(diff['earnedRuns']),flush=True)
         q=urlencode(dict(type='batter',year=year,position='',team='',min=1,csv='true'))
         wr=w.parse(w.fetch('https://baseballsavant.mlb.com/leaderboard/expected_statistics?'+q),year)
         q=urlencode(dict(year=year,team='',leverage='Neutral',group='Batter',type='All',sub_type='null',min=1,csv='true'))
@@ -71,7 +73,21 @@ def main():
             cov=coverage(tracked,hit,'plateAppearances');cov['leaguePA']=mlb['hitting']['plateAppearances'];cov['coverage']=cov['trackedPA']/cov['leaguePA'];out[name]=cov
             if cov['unknownIDs'] or cov['excessPAIDs'] or not .98<=cov['coverage']<=1:issues.append(f'{year} {name} coverage review')
             print(year,name,json.dumps(cov),flush=True)
+            details=[]
+            for pid in cov['excessPAIDs']:
+                official=int(hit[pid]['plateAppearances'])
+                detail={'playerID':pid,'officialPA':official,'trackedPA':tracked[pid],'difference':tracked[pid]-official}
+                try:
+                    detail['name']=c.fetch(f'people/{pid}')['people'][0]['fullName']
+                except Exception as exc:
+                    detail['nameLookupError']=str(exc)
+                details.append(detail)
+                print('PLAYER PA REVIEW:',year,name,json.dumps(detail),flush=True)
+            cov['excessDetails']=details
         out['missingWOBA']=sum(r['woba'] is None for r in wr.values());out['missingXWOBA']=sum(r['est_woba'] is None for r in wr.values())
+        out['missingValueDetails']=[{'playerID':pid,'pa':r['pa'],'missingWOBA':r['woba'] is None,'missingXWOBA':r['est_woba'] is None} for pid,r in wr.items() if r['woba'] is None or r['est_woba'] is None]
+        for detail in out['missingValueDetails']:
+            print('MISSING STATCAST VALUE:',year,json.dumps(detail),flush=True)
         result=rc.calculate(rr,mlb['runsPerPA']);mean=sum(n*v for _,n,v in result)/sum(n for _,n,v in result)
         if not math.isclose(mean,100,abs_tol=1e-9):raise ValueError('RC normalisation failed')
         out['rcMean']=mean;print(year,'RC weighted mean',mean,'missing wOBA/xwOBA',out['missingWOBA'],out['missingXWOBA'],flush=True)
