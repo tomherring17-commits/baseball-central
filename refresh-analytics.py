@@ -48,7 +48,7 @@ def main():
         with tempfile.TemporaryDirectory() as d:
             constants = Path(d)/'constants.json'; output = Path(d)/'analytics.json'
             subprocess.run(['python3','analytics-constants.py','--output',str(constants)],check=True,timeout=120)
-            subprocess.run(['python3','publish-analytics.py','--constants',str(constants),'--output',str(output)],check=True,timeout=300)
+            subprocess.run(['python3','publish-analytics.py','--constants',str(constants),'--output',str(output)],check=True,timeout=900)
             new,_ = read(output)
             if old and not set(old[0]['seasons']) <= set(new['seasons']):
                 raise ValueError('Historical season disappeared')
