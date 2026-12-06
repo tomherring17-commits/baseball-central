@@ -22,8 +22,7 @@ def main():
     if '--self-test' in sys.argv: return
     mod=importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
     for year in (2024,2025,2026):
-        url=f'https://baseballsavant.mlb.com/leaderboard/batter-run-value?year={year}&min=1&csv=true'
-        fields,rows=inspect(mod.fetch(url))
+        url = f"https://baseballsavant.mlb.com/leaderboard/swing-take?year={year}&team=&leverage=Neutral&group=Batter&type=All&sub_type=null&min=1&csv=true"        fields,rows=inspect(mod.fetch(url))
         print(f'SEASON {year}: {len(rows)} players; COLUMNS: {fields}',flush=True)
         for pid in ('592450','665742','660271'):
             print('SAMPLE',year,pid,next((r for r in rows if r['player_id']==pid),None))
