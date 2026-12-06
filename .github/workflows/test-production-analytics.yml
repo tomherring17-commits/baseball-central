@@ -1,0 +1,22 @@
+name: Test Baseball Central Production Analytics
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  analytics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate seasonal constants
+        run: python3 analytics-constants.py --output /tmp/analytics-constants.json
+      - name: Build validated analytics dataset
+        run: python3 publish-analytics.py --constants /tmp/analytics-constants.json --output advanced-analytics.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: advanced-analytics
+          path: |
+            advanced-analytics.json
+            league-validation.json
+          if-no-files-found: error
