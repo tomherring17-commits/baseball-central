@@ -227,7 +227,7 @@ COVERAGE mostLikely-RHP: 270/270
 PLATOON WARNING: Transaction history only; missing events do not prove health. Outside-roster records are review candidates, not confirmed membership. No return-date forecasts or independent current IL feed.
 PLATOON WARNING: Heuristic scores; offseason medical readiness unverified; minor league evidence not calibrated
 PLATOON WARNING: Missing availability: 0
-PLATOON WARNING: Injury snapshot age hours: 6; prospect snapshot age hours: 12
+PLATOON WARNING: Injury snapshot age hours: 0; prospect snapshot age hours: 14
 PLATOON WARNING: Partial coverage Toronto Blue Jays
 PLATOON WARNING: Partial coverage Baltimore Orioles
 PLATOON WARNING: Heuristic OPS split adjustments; no actual handedness-specific selection history; bulk endpoint completeness not independently verified
