@@ -319,10 +319,27 @@ do {
    print("ROSTER PROTECTION: unexplained additions \(additions); retaining previous generation")
    throw URLError(.cannotParseResponse)
   }
-  let unresolvedMissing = missing.filter { id in    guard mode == "lockout" || mode == "recovery",          let day = lockoutDay,          let old = previous.official[id],          !conflicts.contains(id),          delayedDFARemoval(              old, baseline, moves.transactions,              teamIDs, since: since, lockoutDay: day          ) else {     return true    }    print("DELAYED PRE-LOCKOUT DFA: \(id) \(old.name)")    return false   }    if !unresolvedMissing.isEmpty {
-   print("ROSTER PROTECTION: unexplained membership changes for \(missing); retaining previous generation")
+  
+  let unresolvedMissing = missing.filter { id in
+   guard mode == "lockout" || mode == "recovery",
+         let day = lockoutDay,
+         let old = previous.official[id],
+         !conflicts.contains(id),
+         delayedDFARemoval(
+             old, baseline, moves.transactions,
+             teamIDs, since: since, lockoutDay: day
+         ) else {
+    return true
+   }
+   print("DELAYED PRE-LOCKOUT DFA: \(id) \(old.name)")
+   return false
+  }
+
+  if !unresolvedMissing.isEmpty {
+   print("ROSTER PROTECTION: unexplained membership changes for \(unresolvedMissing); retaining previous generation")
    throw URLError(.cannotParseResponse)
   }
+
  } else if mode != "normal" {
   print("ROSTER PROTECTION: no verified baseline in conservative mode")
   throw URLError(.cannotParseResponse)
