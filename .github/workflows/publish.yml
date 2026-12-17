@@ -205,9 +205,25 @@ jobs:
         continue-on-error: true
         run: python3 publish-percentiles.py
 
+      
       - name: Publish verified advanced analytics
         continue-on-error: true
-        run: python3 refresh-analytics.py
+        run: |
+          echo "ANALYTICS DIAGNOSTICS"
+          echo "Workflow commit: $GITHUB_SHA"
+          git rev-parse HEAD
+          pwd
+          realpath refresh-analytics.py
+          echo "Committed script settings:"
+          git show HEAD:refresh-analytics.py | grep -n timeout
+          echo "Actual script settings:"
+          grep -n timeout refresh-analytics.py
+          echo "Local script changes:"
+          git diff HEAD -- refresh-analytics.py
+          python3 -m py_compile refresh-analytics.py
+          echo "Starting analytics refresh:"
+          python3 -u refresh-analytics.py
+
 
       - name: Prepare allowlisted persistent backup
         run: |
