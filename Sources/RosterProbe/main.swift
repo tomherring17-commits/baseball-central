@@ -82,6 +82,38 @@ func unexplainedChanges(_ previous: Snapshot, _ baseline: [Int:Member], _ moves:
   return outcomes != ["remove"]
  }.map(\.id).sorted()
 }
+func delayedDFARemoval(
+    _ old: Member,
+    _ baseline: [Int: Member],
+    _ moves: [Move],
+    _ teams: Set<Int>,
+    since: String,
+    lockoutDay: String
+) -> Bool {
+    guard baseline[old.id] == nil else {
+        return false
+    }
+
+    let events = moves.filter {
+        $0.person?.id == old.id &&
+        ($0.date ?? "").count == 10 &&
+        membership($0, teams) != nil
+    }
+
+    guard let day = events.compactMap(\.date).max(),
+          day < since,
+          day < lockoutDay else {
+        return false
+    }
+
+    let latest = events.filter { $0.date == day }
+
+    return !latest.isEmpty && latest.allSatisfy {
+        $0.typeDesc == "Designated for Assignment" &&
+        $0.toTeam?.id == old.team &&
+        ($0.fromTeam == nil || $0.fromTeam?.id == old.team)
+    }
+}
 // Additional conservative membership guard for lockout diagnostics.
 func unexplainedAdditions(_ previous: Snapshot, _ baseline: [Int:Member], _ moves: [Move], _ teams: Set<Int>, since: String) -> [Int] {
  let additions = baseline.values.filter { previous.official[$0.id] == nil }
@@ -287,7 +319,7 @@ do {
    print("ROSTER PROTECTION: unexplained additions \(additions); retaining previous generation")
    throw URLError(.cannotParseResponse)
   }
-  if !missing.isEmpty {
+  let unresolvedMissing = missing.filter { id in    guard mode == "lockout" || mode == "recovery",          let day = lockoutDay,          let old = previous.official[id],          !conflicts.contains(id),          delayedDFARemoval(              old, baseline, moves.transactions,              teamIDs, since: since, lockoutDay: day          ) else {     return true    }    print("DELAYED PRE-LOCKOUT DFA: \(id) \(old.name)")    return false   }    if !unresolvedMissing.isEmpty {
    print("ROSTER PROTECTION: unexplained membership changes for \(missing); retaining previous generation")
    throw URLError(.cannotParseResponse)
   }
