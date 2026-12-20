@@ -1,0 +1,45 @@
+name: Test League Park Exposure
+
+on:
+  workflow_dispatch:
+    inputs:
+      season:
+        description: Regular season to reconcile
+        required: true
+        type: choice
+        default: '2025'
+        options:
+          - '2024'
+          - '2025'
+          - '2026'
+
+permissions:
+  contents: read
+
+jobs:
+  league-exposure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run offline exposure fixtures
+        run: python3 -u analytics-league-exposure.py --self-test
+
+      - name: Reconcile full league park exposure
+        env:
+          TEST_SEASON: ${{ inputs.season }}
+        run: |
+          python3 -u analytics-league-exposure.py \
+            --season "$TEST_SEASON" \
+            --workers 4 \
+            --output park-exposure-report.json
+
+      - name: Preserve diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: park-exposure-report-${{ inputs.season }}
+          path: park-exposure-report.json
+          if-no-files-found: ignore
+          retention-days: 14
