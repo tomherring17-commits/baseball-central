@@ -1,0 +1,262 @@
+name: Test 2024 Exposure Exceptions
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  exposure-exceptions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect 2024 player game-log exceptions
+        run: |
+          python3 -u - <<'PYTHON'
+          import importlib.util
+          import json
+          from collections import Counter, defaultdict
+          from concurrent.futures import ThreadPoolExecutor, as_completed
+          from pathlib import Path
+
+          YEAR = 2024
+          JANSEN = 643376
+          GROSSMAN = 543257
+          JANSEN_GAME = 746942
+          GROSSMAN_TEAMS = {145, 140, 118}
+
+
+          def load(name):
+              spec = importlib.util.spec_from_file_location(name, Path(name + ".py"))
+              module = importlib.util.module_from_spec(spec)
+              spec.loader.exec_module(module)
+              return module
+
+
+          def boxscore_pa(box, pid, expected_teams):
+              """Return team-specific PA; separately count both sides for a traded player."""
+              result = {}
+              for side in ("away", "home"):
+                  team = box["teams"][side]
+                  tid = int(team["team"]["id"])
+                  if tid in result:
+                      raise ValueError("Duplicate team in boxscore")
+                  matches = [
+                      p for p in team["players"].values()
+                      if int(p["person"]["id"]) == pid
+                  ]
+                  if len(matches) > 1:
+                      raise ValueError(f"Duplicate player on boxscore side {side}")
+                  pa = 0
+                  if matches:
+                      batting = matches[0]["stats"].get("batting", {})
+                      if batting:
+                          pa = int(batting["plateAppearances"])
+                          if pa < 0:
+                              raise ValueError("Negative plate appearances")
+                  result[tid] = pa
+              if set(result) != expected_teams:
+                  raise ValueError(f"Boxscore team mismatch: {set(result)} vs {expected_teams}")
+              return result
+
+
+          def schedule_index(schedule):
+              games = {}
+              for day in schedule["dates"]:
+                  for g in day["games"]:
+                      if g.get("gameType", "R") != "R":
+                          raise ValueError("Unexpected game type")
+                      if g.get("status", {}).get("abstractGameState") != "Final":
+                          continue
+                      gid = int(g["gamePk"])
+                      row = {
+                          "date": g.get("officialDate", day["date"]),
+                          "venue": int(g["venue"]["id"]),
+                          "teams": sorted(int(g["teams"][side]["team"]["id"]) for side in ("away", "home")),
+                      }
+                      if len(set(row["teams"])) != 2:
+                          raise ValueError("Invalid schedule team IDs")
+                      if gid in games:
+                          if any(games[gid][k] != row[k] for k in ("teams", "venue")):
+                              raise ValueError(f"Conflicting schedule entry {gid}")
+                      else:
+                          games[gid] = row
+              if not games:
+                  raise ValueError("No final games")
+              return games
+
+
+          def weights_from_games(per_game, games):
+              weights = Counter()
+              for gid, pa in per_game.items():
+                  if pa:
+                      weights[games[gid]["venue"]] += pa
+              return dict(sorted(weights.items()))
+
+
+          def fixtures():
+              player = {"person": {"id": 99}, "stats": {"batting": {"plateAppearances": 3}}}
+              other = {"person": {"id": 99}, "stats": {"batting": {"plateAppearances": 0}}}
+              box = {"teams": {
+                  "away": {"team": {"id": 1}, "players": {"ID99": other}},
+                  "home": {"team": {"id": 2}, "players": {"ID99": player}},
+              }}
+              assert boxscore_pa(box, 99, {1, 2}) == {1: 0, 2: 3}
+              assert boxscore_pa(box, 100, {1, 2}) == {1: 0, 2: 0}
+              assert weights_from_games({1: 2, 2: 3, 3: 0},
+                                        {1: {"venue": 7}, 2: {"venue": 7}}) == {7: 5}
+              try:
+                  boxscore_pa(box, 99, {1, 3})
+              except ValueError:
+                  pass
+              else:
+                  raise AssertionError("Wrong boxscore accepted")
+              print("PASS exception diagnostic fixtures", flush=True)
+
+
+          def main():
+              fixtures()
+              exp = load("analytics-league-exposure")
+              api = load("analytics-constants")
+              publisher = load("publish-analytics")
+              fetch = exp.RateLimitedFetch(api.fetch)
+              official = publisher.collect(fetch, YEAR, "hitting")
+              games = schedule_index(fetch("schedule", sportId=1, season=YEAR, gameType="R"))
+
+              def logs(pid):
+                  response = fetch(f"people/{pid}/stats", stats="gameLog", group="hitting",
+                                   season=YEAR, gameType="R", sportIds=1, limit=1000)
+                  rows = exp.game_log_rows(response)
+                  by_game = defaultdict(list)
+                  for r in rows:
+                      gid = exp.positive(r["game"]["gamePk"])
+                      pa = exp.count(r["stat"]["plateAppearances"])
+                      by_game[gid].append({
+                          "team": r.get("team", {}).get("id"),
+                          "date": r.get("date"), "pa": pa,
+                      })
+                  return dict(by_game)
+
+              def expected(pid):
+                  return exp.count(official[pid]["plateAppearances"])
+
+              def get_box(gid, pid):
+                  meta = games[gid]
+                  return boxscore_pa(fetch(f"game/{gid}/boxscore"), pid, set(meta["teams"]))
+
+              report = {"schema": 1, "season": YEAR, "diagnosticOnly": True, "players": {}}
+
+              # Jansen: a historically documented appearance for two teams in a single game.
+              jlogs = logs(JANSEN)
+              jdup = {gid: rows for gid, rows in jlogs.items() if len(rows) > 1}
+              print("JANSEN DUPLICATE GAMES:", json.dumps(jdup), flush=True)
+              if set(jdup) != {JANSEN_GAME}:
+                  raise ValueError(f"Unexpected Jansen duplicate game set: {list(jdup)}")
+              jbox = get_box(JANSEN_GAME, JANSEN)
+              jrows = jdup[JANSEN_GAME]
+              print("JANSEN BOXSCORE:", json.dumps(jbox), "venue:", games[JANSEN_GAME]["venue"], flush=True)
+              jteam_log = Counter()
+              for r in jrows:
+                  jteam_log[exp.positive(r["team"])] += r["pa"]
+              distinct_teams = len(jrows) == 2 and len(jteam_log) == 2
+              jmatch = distinct_teams and dict(jteam_log) == jbox
+              jgames = {gid: sum(r["pa"] for r in rows) for gid, rows in jlogs.items()}
+              for gid in jgames:
+                  if gid not in games:
+                      raise ValueError(f"Logged Jansen game not final or missing: {gid}")
+              jtotal = sum(jgames.values())
+              jpass = jmatch and jtotal == expected(JANSEN)
+              report["players"][str(JANSEN)] = {
+                  "officialPA": expected(JANSEN), "rawLogPA": jtotal,
+                  "duplicateGame": JANSEN_GAME, "duplicateRows": jrows,
+                  "boxscoreByTeam": jbox, "teamRowsMatchBoxscore": jmatch,
+                  "reconciled": jpass,
+                  "verifiedVenueWeights": weights_from_games(jgames, games) if jpass else None,
+              }
+              print("JANSEN RECONCILIATION:", f"{jtotal}/{expected(JANSEN)}",
+                    "distinct team boxscore match:", jmatch, "PASS" if jpass else "REVIEW", flush=True)
+              exp.atomic_json("exposure-exceptions-2024.json", report)
+
+              # Grossman: independently rebuild the entire season using all final games
+              # of his three verified 2024 teams. Do not infer a venue for the missing PA.
+              glogs = logs(GROSSMAN)
+              if any(len(rows) != 1 for rows in glogs.values()):
+                  raise ValueError("Unexpected Grossman duplicate game")
+              log_teams = {int(r["team"]) for rows in glogs.values() for r in rows}
+              if log_teams != GROSSMAN_TEAMS:
+                  raise ValueError(f"Unexpected Grossman log teams: {log_teams}")
+              lgames = {gid: rows[0]["pa"] for gid, rows in glogs.items()}
+              candidate = {
+                  gid for gid, meta in games.items() if set(meta["teams"]) & GROSSMAN_TEAMS
+              }
+              if not set(lgames).issubset(candidate):
+                  raise ValueError("A logged Grossman game is missing from candidate schedule")
+              # Verify independent schedule completeness against team season games played.
+              tstats = fetch("teams/stats", stats="season", group="hitting",
+                             season=YEAR, sportIds=1, gameType="R")
+              team_games = {
+                  int(r["team"]["id"]): exp.count(r["stat"]["gamesPlayed"])
+                  for block in tstats["stats"] for r in block["splits"]
+              }
+              if set(team_games) != exp.TEAMS:
+                  raise ValueError("Incomplete official team totals")
+              for team in sorted(GROSSMAN_TEAMS):
+                  scheduled = sum(team in games[gid]["teams"] for gid in candidate)
+                  print(f"GROSSMAN TEAM {team}: {scheduled}/{team_games[team]} final games", flush=True)
+                  if scheduled != team_games[team]:
+                      raise ValueError("Incomplete candidate final-game schedule")
+              print("GROSSMAN BOXSCORE CHECK:", len(candidate), "unique games", flush=True)
+              actual = {}
+              actual_teams = Counter()
+              details = []
+              with ThreadPoolExecutor(max_workers=4) as pool:
+                  futures = {pool.submit(get_box, gid, GROSSMAN): gid for gid in candidate}
+                  for i, future in enumerate(as_completed(futures), 1):
+                      gid = futures[future]
+                      by_team = future.result()
+                      actual[gid] = sum(by_team.values())
+                      actual_teams.update({team: pa for team, pa in by_team.items() if pa})
+                      if i % 50 == 0 or i == len(futures):
+                          print(f"GROSSMAN PROGRESS: {i}/{len(futures)}", flush=True)
+              for gid in sorted(candidate):
+                  log_pa = lgames.get(gid, 0)
+                  box_pa = actual[gid]
+                  if log_pa != box_pa:
+                      detail = {
+                          "game": gid, "date": games[gid]["date"], "venue": games[gid]["venue"],
+                          "logPA": log_pa, "boxscorePA": box_pa, "difference": box_pa - log_pa,
+                      }
+                      details.append(detail)
+                      print("GROSSMAN GAME DIFFERENCE:", json.dumps(detail), flush=True)
+              gtotal = sum(actual.values())
+              gpass = gtotal == expected(GROSSMAN) and set(actual) == candidate and set(actual_teams) == GROSSMAN_TEAMS
+              report["players"][str(GROSSMAN)] = {
+                  "officialPA": expected(GROSSMAN), "rawLogPA": sum(lgames.values()),
+                  "boxscorePA": gtotal, "checkedGames": len(actual),
+                  "boxscorePAByTeam": dict(actual_teams), "gameDifferences": details,
+                  "reconciled": gpass,
+                  "verifiedVenueWeights": weights_from_games(actual, games) if gpass else None,
+              }
+              report["bothReconciled"] = jpass and gpass
+              exp.atomic_json("exposure-exceptions-2024.json", report)
+              print("GROSSMAN RECONCILIATION:", f"{gtotal}/{expected(GROSSMAN)}",
+                    "boxscore totals by team:", dict(actual_teams), "PASS" if gpass else "REVIEW", flush=True)
+              if not report["bothReconciled"]:
+                  raise SystemExit("REVIEW REQUIRED — no production changes made")
+              print("PASS 2024 EXPOSURE EXCEPTIONS — diagnostic only", flush=True)
+
+
+          if __name__ == "__main__":
+              main()
+          PYTHON
+
+      - name: Preserve exception evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exposure-exceptions-2024
+          path: exposure-exceptions-2024.json
+          if-no-files-found: ignore
+          retention-days: 14
