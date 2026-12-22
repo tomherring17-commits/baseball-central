@@ -1,0 +1,340 @@
+"""Diagnostic Baseball Central run-value-based, park-adjusted batting index.
+Uses official MLB league counts, Savant context-neutral batting run value
+and the verified actual venue exposure report. Not FanGraphs wRC+.
+Never writes production feeds.
+"""
+import argparse
+from collections import Counter
+from datetime import datetime, timezone
+import importlib.util
+import json
+import math
+from pathlib import Path
+from urllib.parse import urlencode
+
+POLICY = "7.5.6j.2"
+TEAMS = set(range(108, 122)) | set(range(133, 148)) | {158}
+MIN_LEAGUE_COVERAGE_PERCENT = 99
+MAX_PLAYER_PA_DIFFERENCE_PERCENT = 2
+MIN_ELIGIBLE_COVERAGE_PERCENT = 90
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def count(value):
+    if type(value) is int:
+        n = value
+    elif isinstance(value, str) and value.isdecimal():
+        n = int(value)
+    else:
+        raise ValueError(f"Invalid count: {value!r}")
+    require(n >= 0, "Negative count")
+    return n
+
+
+def positive(value):
+    n = count(value)
+    require(n > 0, "Expected positive count")
+    return n
+
+
+def finite(value):
+    require(type(value) in (int, float) and math.isfinite(value),
+            f"Invalid numeric value: {value!r}")
+    return float(value)
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(
+        name, Path(__file__).with_name(name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def aggregate(rows, fields):
+    totals = dict.fromkeys(fields, 0)
+    for row in rows:
+        for field in fields:
+            totals[field] += count(row[field])
+    return totals
+
+
+def player_tracking_status(official_pa, tracked_pa):
+    if official_pa == 0:
+        return "unavailable", "noPlateAppearances"
+    if tracked_pa == 0:
+        return "unavailable", "missingRunValue"
+    diff = tracked_pa - official_pa
+    require(diff <= 1, "Run-value PA exceeds official by more than one")
+    if diff == 0:
+        return "complete", None
+    if abs(diff) * 100 <= MAX_PLAYER_PA_DIFFERENCE_PERCENT * official_pa:
+        return "estimated", None
+    return "unavailable", "insufficientPlayerRunValueCoverage"
+
+
+def raw_index(run_value, pa, baseline, runs_per_pa):
+    return finite(100 * (1 + (run_value / positive(pa) - baseline) / runs_per_pa))
+
+
+def park_adjust(raw, park):
+    park = finite(park)
+    require(0 < park < 300, "Invalid park factor")
+    return finite(raw - (park - 100))
+
+
+def weighted_mean(pairs):
+    pairs = list(pairs)
+    total = sum(n for n, _ in pairs)
+    return finite(math.fsum(n * v for n, v in pairs) / positive(total))
+
+
+def calculate_players(official, team_totals, exposure, run_values):
+    official_pa = {}
+    for pid, stats in official.items():
+        key = str(positive(pid))
+        require(key not in official_pa, f"Duplicate official ID {key}")
+        official_pa[key] = count(stats["plateAppearances"])
+    league_pa = positive(team_totals["plateAppearances"])
+    require(sum(official_pa.values()) == league_pa, "Official league PA mismatch")
+    require(len(official_pa) == count(exposure["officialPlayers"]) and
+            league_pa == count(exposure["officialTeamTotal"]),
+            "League player or PA coverage changed since exposure report")
+    require({p for p, n in official_pa.items() if n} == set(exposure["players"]),
+            "Player PA coverage changed since exposure report")
+    for pid, p in exposure["players"].items():
+        require(official_pa[pid] == p["expectedExposure"], f"Player {pid}: official PA changed")
+    runs_per_pa = positive(team_totals["runs"]) / league_pa
+
+    tracked = {}
+    warnings = []
+    for pid, pa, rv in run_values:
+        pid = str(positive(pid))
+        pa = positive(pa)
+        require(pid in official_pa, f"Unknown Savant player ID {pid}")
+        require(pid not in tracked, f"Duplicate Savant player ID {pid}")
+        require(official_pa[pid] > 0, f"Tracked PA with no official PA: {pid}")
+        require(pa <= official_pa[pid] + 1, f"Player {pid}: excess tracked PA greater than one")
+        if pa > official_pa[pid]:
+            warnings.append({"type": "individualPAExcess", "playerID": int(pid),
+                             "officialPA": official_pa[pid], "trackedPA": pa})
+        tracked[pid] = (pa, finite(rv))
+    tracked_total = sum(pa for pa, _ in tracked.values())
+    require(MIN_LEAGUE_COVERAGE_PERCENT * league_pa <= 100 * tracked_total <= 100 * league_pa,
+            f"League run-value coverage outside policy: {tracked_total}/{league_pa}")
+    # Baseline is based on all tracked Savant PA, including players whose
+    # park factors are not available. Never use a zero-value missing row.
+    rv_baseline = finite(math.fsum(rv for _, rv in tracked.values()) / tracked_total)
+    raw = {pid: raw_index(rv, pa, rv_baseline, runs_per_pa)
+           for pid, (pa, rv) in tracked.items()}
+    raw_mean = weighted_mean((pa, raw[pid]) for pid, (pa, _) in tracked.items())
+    require(math.isclose(raw_mean, 100, rel_tol=0, abs_tol=1e-9),
+            "Raw RC normalisation failed")
+
+    records = {}
+    statuses, reasons, tracking_statuses = Counter(), Counter(), Counter()
+    eligible = []
+    eligible_official_covered = 0
+    for pid, pa in official_pa.items():
+        parkrow = exposure["players"].get(pid)
+        park = parkrow["runIndex"] if parkrow else None
+        park_status = parkrow["status"] if parkrow else "noExposure"
+        n, rv = tracked.get(pid, (0, None))
+        tracking, reason = player_tracking_status(pa, n)
+        tracking_statuses[tracking] += 1
+        if reason is None and park is None:
+            reason = "noParkFactor"
+        if reason is not None:
+            status = "unavailable"
+            provisional = None
+            reasons[reason] += 1
+        else:
+            require(park_status in ("complete", "estimated"), "Invalid available park status")
+            status = "estimated" if "estimated" in (park_status, tracking) else "complete"
+            provisional = park_adjust(raw[pid], park)
+            eligible.append((n, provisional))
+            eligible_official_covered += min(pa, n)
+        statuses[status] += 1
+        records[pid] = {
+            "plateAppearances": pa,
+            "runValuePA": n if n else None,
+            "battingRunValue": rv,
+            "runValueStatus": tracking,
+            "runParkIndex": park,
+            "parkStatus": park_status,
+            "missingExposure": parkrow["missingExposure"] if parkrow else None,
+            "unadjustedRCIndex": raw.get(pid) if tracking != "unavailable" else None,
+            "provisionalBCRCPlus": provisional,
+            "BCRCPlus": None,
+            "BCRCPlusStatus": status,
+            "BCRCPlusUnavailableReason": reason,
+        }
+    require(eligible_official_covered * 100 >= MIN_ELIGIBLE_COVERAGE_PERCENT * league_pa,
+            f"Insufficient eligible official PA coverage: {eligible_official_covered}/{league_pa}")
+    mean_before = weighted_mean(eligible)
+    offset = finite(100 - mean_before)
+    for p in records.values():
+        provisional = p.pop("provisionalBCRCPlus")
+        if provisional is not None:
+            p["BCRCPlus"] = finite(provisional + offset)
+        require((p["BCRCPlus"] is None) == (p["BCRCPlusUnavailableReason"] is not None),
+                "Inconsistent BC RC availability")
+    mean = weighted_mean((p["runValuePA"], p["BCRCPlus"])
+                         for p in records.values() if p["BCRCPlus"] is not None)
+    require(math.isclose(mean, 100, rel_tol=0, abs_tol=1e-9),
+            "Park-adjusted eligible cohort normalisation failed")
+    return {
+        "baseline": {"MLBRunsPerPA": runs_per_pa, "SavantRunValuePerTrackedPA": rv_baseline},
+        "coverage": {
+            "officialPA": league_pa,
+            "trackedPA": tracked_total,
+            "leagueRunValueCoverage": tracked_total / league_pa,
+            "eligibleTrackedPA": sum(n for n, _ in eligible),
+            "eligibleOfficialPACovered": eligible_official_covered,
+            "eligibleOfficialPACoverage": eligible_official_covered / league_pa,
+        },
+        "normalisation": {"rawWeightedMean": raw_mean,
+                          "eligibleMeanBeforeCentering": mean_before,
+                          "centerOffset": offset,
+                          "eligibleWeightedMean": mean},
+        "statusCounts": dict(statuses), "runValueStatusCounts": dict(tracking_statuses),
+        "metricCounts": {"BCRCPlus": len(official_pa) - statuses["unavailable"]},
+        "unavailableReasons": dict(reasons), "warnings": warnings, "players": records,
+    }
+
+
+def fixtures():
+    def expect_error(fn):
+        try:
+            fn()
+        except ValueError:
+            return
+        raise AssertionError("Expected validation failure")
+
+    assert raw_index(0, 100, 0, .12) == 100
+    assert park_adjust(100, 110) == 90
+    assert park_adjust(100, 90) == 110
+    assert park_adjust(-20, 100) == -20
+    expect_error(lambda: park_adjust(100, 0))
+    assert player_tracking_status(100, 100) == ("complete", None)
+    assert player_tracking_status(100, 98) == ("estimated", None)
+    assert player_tracking_status(100, 101) == ("estimated", None)
+    assert player_tracking_status(10, 11)[0] == "unavailable"
+    assert player_tracking_status(100, 97)[0] == "unavailable"
+    assert player_tracking_status(100, 0)[1] == "missingRunValue"
+    assert player_tracking_status(0, 0)[1] == "noPlateAppearances"
+    expect_error(lambda: player_tracking_status(100, 102))
+
+    official = {1: {"plateAppearances": 1000}, 2: {"plateAppearances": 1000},
+                3: {"plateAppearances": 1000}, 4: {"plateAppearances": 1000},
+                5: {"plateAppearances": 30}, 6: {"plateAppearances": 0}}
+    def e(pa, park, status, missing=0):
+        return {"expectedExposure": pa, "runIndex": park,
+                "status": status, "missingExposure": missing}
+    exposure = {"officialPlayers": 6, "officialTeamTotal": 4030, "players": {
+        "1": e(1000, 100, "complete"), "2": e(1000, 110, "estimated", 10),
+        "3": e(1000, 90, "complete"), "4": e(1000, 100, "complete"),
+        "5": e(30, None, "unavailable", 30)}}
+    team = {"plateAppearances": 4030, "runs": 484}
+    values = [(1, 1000, 0), (2, 990, 20), (3, 1000, 20), (4, 1000, -200), (5, 30, 0)]
+    result = calculate_players(official, team, exposure, values)
+    p = result["players"]
+    assert p["1"]["BCRCPlusStatus"] == "complete"
+    assert p["2"]["BCRCPlusStatus"] == "estimated"
+    assert p["5"]["BCRCPlusUnavailableReason"] == "noParkFactor"
+    assert p["6"]["BCRCPlusUnavailableReason"] == "noPlateAppearances"
+    assert p["4"]["BCRCPlus"] < 0
+    assert p["3"]["BCRCPlus"] > p["2"]["BCRCPlus"]
+    assert math.isclose(result["normalisation"]["eligibleWeightedMean"], 100, abs_tol=1e-9)
+    assert result["metricCounts"]["BCRCPlus"] == 4
+    expect_error(lambda: calculate_players(official, team, exposure, values + [(7, 1, 0)]))
+    expect_error(lambda: calculate_players(official, team, exposure, values + [(1, 1, 0)]))
+    expect_error(lambda: calculate_players(official, team, exposure, [(1, 1002, 0)] + values[1:]))
+    expect_error(lambda: calculate_players(official, team, exposure, values[:-2]))
+    expect_error(lambda: calculate_players(official, dict(team, plateAppearances=4031), exposure, values))
+    bad_exposure = dict(exposure, players=dict(exposure["players"], **{"4": e(1000, None, "unavailable", 1000)}))
+    expect_error(lambda: calculate_players(official, team, bad_exposure, values))
+    print("PASS park-adjusted batting calculation fixtures", flush=True)
+    print("PASS tracking coverage, missing factors, negative index and normalisation fixtures", flush=True)
+    print("PASS player/team reconciliation and coverage guards", flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--season", default="")
+    p.add_argument("--resolve-season", action="store_true")
+    p.add_argument("--self-test", action="store_true")
+    p.add_argument("--verify-exposure-only", action="store_true")
+    p.add_argument("--exposure", default="park-exposure-report.json")
+    p.add_argument("--output", default="park-hitting-review.json")
+    args = p.parse_args()
+    if args.resolve_season:
+        print(load("analytics-park-pitching").resolve_season(args.season))
+        return
+    fixtures()
+    if args.self_test:
+        return
+    shared = load("analytics-park-pitching")
+    report = shared.read_json(args.exposure)
+    year = shared.resolve_season(args.season or str(report["season"]))
+    shared.validate_exposure(report, year)
+    if args.verify_exposure_only:
+        print("PASS EXPOSURE INPUT", year, flush=True)
+        return
+    require(Path(args.output).name == "park-hitting-review.json",
+            "Diagnostic output filename must be park-hitting-review.json")
+    exp = load("analytics-league-exposure")
+    api = load("analytics-constants")
+    publisher = load("publish-analytics")
+    woba = load("analytics-woba-test")
+    rc = load("analytics-rc-test")
+    fetch = exp.RateLimitedFetch(api.fetch)
+    blocks = fetch("teams/stats", stats="season", group="hitting",
+                   season=year, sportIds=1, gameType="R")["stats"]
+    teams = [r for b in blocks for r in b["splits"]]
+    require(len(teams) == 30 and {positive(r["team"]["id"]) for r in teams} == TEAMS,
+            "Incomplete official hitting team coverage")
+    team_totals = aggregate((r["stat"] for r in teams), api.H)
+    official = publisher.collect(fetch, year, "hitting")
+    player_totals = aggregate(official.values(), api.H)
+    require(player_totals == team_totals,
+            f"Hitting player/team totals differ: {publisher.reconcile(official, team_totals, api.H)}")
+    query = urlencode(dict(year=year, team="", leverage="Neutral", group="Batter",
+                           type="All", sub_type="null", min=1, csv="true"))
+    rows, excluded = rc.parse(woba.fetch(
+        "https://baseballsavant.mlb.com/leaderboard/swing-take?" + query), year)
+    result = calculate_players(official, team_totals, report["groups"]["hitting"], rows)
+    payload = {
+        "schema": 1, "policyVersion": POLICY, "season": year, "diagnosticOnly": True,
+        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "exposureGeneratedAt": report["generatedAt"],
+        "teamTotals": team_totals, "playerTotals": player_totals, "excludedZeroTrackedPA": excluded,
+        "method": {
+            "raw": "100 * (1 + (player RV / tracked PA - league RV / tracked PA) / MLB runs per PA)",
+            "park": "actual venue PA-weighted Savant run factors; existing verified exposure policy",
+            "provisional": "raw index minus (runParkIndex - 100)",
+            "BCRCPlus": "provisional plus centering offset; eligible tracked-PA-weighted mean = 100",
+            "note": "BC run-value-based estimate; not official FanGraphs wRC+",
+            "minimumLeagueRunValueCoverage": MIN_LEAGUE_COVERAGE_PERCENT / 100,
+            "maximumIndividualRelativePADifference": MAX_PLAYER_PA_DIFFERENCE_PERCENT / 100,
+            "minimumEligibleOfficialPACoverage": MIN_ELIGIBLE_COVERAGE_PERCENT / 100,
+        }, **result,
+    }
+    exp.atomic_json(args.output, payload)
+    for title, key in (("LEAGUE BASELINE", "baseline"), ("RUN VALUE COVERAGE", "coverage"),
+                       ("RC NORMALISATION", "normalisation"), ("AVAILABLE METRICS", "metricCounts"),
+                       ("PLAYER STATUSES", "statusCounts"), ("UNAVAILABLE REASONS", "unavailableReasons"),
+                       ("BATTING WARNINGS", "warnings")):
+        print(title + ":", json.dumps(result[key]), flush=True)
+    for pid in ("592450", "665742", "660271", "605141", "665489"):
+        if pid in result["players"]:
+            print(f"SAMPLE {year} {pid}: {json.dumps(result['players'][pid])}", flush=True)
+    print(f"PASS BC PARK-ADJUSTED HITTING: {year}; {len(official)} players", flush=True)
+
+
+if __name__ == "__main__":
+    main()
