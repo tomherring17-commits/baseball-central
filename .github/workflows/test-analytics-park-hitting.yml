@@ -69,6 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           test -s park-input/park-exposure-report.json
+          rm -f park-hitting-review.json
           python3 -u analytics-park-hitting.py \
             --season "$TEST_SEASON" \
             --exposure park-input/park-exposure-report.json \
@@ -78,6 +79,7 @@ jobs:
           from pathlib import Path
           p = json.loads(Path("park-hitting-review.json").read_text())
           assert p["diagnosticOnly"] is True
+          assert p["coverageGatePassed"] is True
           assert p["policyVersion"] == "7.5.6j.2"
           assert p["season"] == int(os.environ["TEST_SEASON"])
           assert p["players"] and p["metricCounts"]["BCRCPlus"] > 0
@@ -87,6 +89,7 @@ jobs:
           PYTHON
 
       - name: Preserve batting validation report
+        if: ${{ always() && hashFiles('park-hitting-review.json') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: park-hitting-review-${{ steps.selection.outputs.season }}
