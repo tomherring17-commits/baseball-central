@@ -12,10 +12,15 @@ import math
 from pathlib import Path
 from urllib.parse import urlencode
 
-POLICY = "7.5.6j.2"
+POLICY = "7.5.6j.2.1"
 TEAMS = set(range(108, 122)) | set(range(133, 148)) | {158}
 MIN_LEAGUE_COVERAGE_PERCENT = 99
-MAX_PLAYER_PA_DIFFERENCE_PERCENT = 2
+# A shortfall is not a source-identity agreement: mark all partial data
+# as estimated. Never impute missing run values. Preserve the stricter
+# existing +1 PA discrepancy rule for overcounts.
+MIN_PLAYER_TRACKED_PA_PERCENT = 95
+HIGH_COVERAGE_PA_PERCENT = 98
+MAX_PLAYER_EXCESS_PERCENT = 2
 MIN_ELIGIBLE_COVERAGE_PERCENT = 90
 
 
@@ -72,9 +77,24 @@ def player_tracking_status(official_pa, tracked_pa):
     require(diff <= 1, "Run-value PA exceeds official by more than one")
     if diff == 0:
         return "complete", None
-    if abs(diff) * 100 <= MAX_PLAYER_PA_DIFFERENCE_PERCENT * official_pa:
+    if diff > 0:
+        if diff * 100 <= MAX_PLAYER_EXCESS_PERCENT * official_pa:
+            return "estimated", None
+    elif tracked_pa * 100 >= MIN_PLAYER_TRACKED_PA_PERCENT * official_pa:
         return "estimated", None
     return "unavailable", "insufficientPlayerRunValueCoverage"
+
+
+def tracking_quality(official_pa, tracked_pa, status):
+    if status == "unavailable":
+        return "unavailable"
+    if status == "complete":
+        return "exactPACount"
+    if tracked_pa > official_pa:
+        return "onePAExcess"
+    if tracked_pa * 100 >= HIGH_COVERAGE_PA_PERCENT * official_pa:
+        return "estimate98Plus"
+    return "estimate95To98"
 
 
 def raw_index(run_value, pa, baseline, runs_per_pa):
@@ -126,6 +146,10 @@ def calculate_players(official, team_totals, exposure, run_values, *, retain_cov
     tracked_total = sum(pa for pa, _ in tracked.values())
     require(MIN_LEAGUE_COVERAGE_PERCENT * league_pa <= 100 * tracked_total <= 100 * league_pa,
             f"League run-value coverage outside policy: {tracked_total}/{league_pa}")
+    # Excess PA must not mask missing PA in the official coverage safeguard.
+    official_tracked_total = sum(min(official_pa[pid], pa) for pid, (pa, _) in tracked.items())
+    require(100 * official_tracked_total >= MIN_LEAGUE_COVERAGE_PERCENT * league_pa,
+            f"League official PA coverage outside policy: {official_tracked_total}/{league_pa}")
     # Baseline is based on all tracked Savant PA, including players whose
     # park factors are not available. Never use a zero-value missing row.
     rv_baseline = finite(math.fsum(rv for _, rv in tracked.values()) / tracked_total)
@@ -137,6 +161,7 @@ def calculate_players(official, team_totals, exposure, run_values, *, retain_cov
 
     records = {}
     statuses, reasons, tracking_statuses = Counter(), Counter(), Counter()
+    tracking_qualities = Counter()
     eligible = []
     eligible_official_covered = 0
     loss = Counter({"parkUnavailablePA": 0, "trackingUnavailableWithParkPA": 0,
@@ -151,6 +176,8 @@ def calculate_players(official, team_totals, exposure, run_values, *, retain_cov
         n, rv = tracked.get(pid, (0, None))
         tracking, reason = player_tracking_status(pa, n)
         tracking_statuses[tracking] += 1
+        quality = tracking_quality(pa, n, tracking)
+        tracking_qualities[quality] += 1
         # Account for each missing official PA exactly once, with park
         # availability first. Track intersection separately for diagnosis.
         if pa > 0:
@@ -192,6 +219,9 @@ def calculate_players(official, team_totals, exposure, run_values, *, retain_cov
             "runValuePA": n if n else None,
             "battingRunValue": rv,
             "runValueStatus": tracking,
+            "runValueQuality": quality,
+            "runValueCoverage": min(pa, n) / pa if pa else None,
+            "runValuePADifference": n - pa if pa else None,
             "runParkIndex": park,
             "parkStatus": park_status,
             "missingExposure": parkrow["missingExposure"] if parkrow else None,
@@ -256,6 +286,8 @@ def calculate_players(official, team_totals, exposure, run_values, *, retain_cov
             "officialPA": league_pa,
             "trackedPA": tracked_total,
             "leagueRunValueCoverage": tracked_total / league_pa,
+            "leagueOfficialPATracked": official_tracked_total,
+            "leagueOfficialPACoverage": official_tracked_total / league_pa,
             "eligibleTrackedPA": sum(n for n, _ in eligible),
             "eligibleOfficialPACovered": eligible_official_covered,
             "eligibleOfficialPACoverage": eligible_official_covered / league_pa,
@@ -265,6 +297,7 @@ def calculate_players(official, team_totals, exposure, run_values, *, retain_cov
                           "centerOffset": offset,
                           "eligibleWeightedMean": mean},
         "statusCounts": dict(final_statuses), "runValueStatusCounts": dict(tracking_statuses),
+        "runValueQualityCounts": dict(tracking_qualities),
         "candidateStatusCounts": dict(statuses),
         "candidateUnavailableReasons": dict(reasons),
         "metricCounts": {"BCRCPlus": len(official_pa) - final_statuses["unavailable"]},
@@ -290,7 +323,17 @@ def fixtures():
     assert player_tracking_status(100, 98) == ("estimated", None)
     assert player_tracking_status(100, 101) == ("estimated", None)
     assert player_tracking_status(10, 11)[0] == "unavailable"
-    assert player_tracking_status(100, 97)[0] == "unavailable"
+    assert player_tracking_status(100, 97) == ("estimated", None)
+    assert player_tracking_status(100, 95) == ("estimated", None)
+    assert player_tracking_status(100, 94)[0] == "unavailable"
+    assert player_tracking_status(20, 21)[0] == "unavailable"
+    assert player_tracking_status(50, 51) == ("estimated", None)
+    assert player_tracking_status(20, 19) == ("estimated", None)
+    assert player_tracking_status(19, 18)[0] == "unavailable"
+    assert tracking_quality(100, 98, "estimated") == "estimate98Plus"
+    assert tracking_quality(100, 95, "estimated") == "estimate95To98"
+    assert tracking_quality(100, 101, "estimated") == "onePAExcess"
+    assert tracking_quality(100, 100, "complete") == "exactPACount"
     assert player_tracking_status(100, 0)[1] == "missingRunValue"
     assert player_tracking_status(0, 0)[1] == "noPlateAppearances"
     expect_error(lambda: player_tracking_status(100, 102))
@@ -336,14 +379,34 @@ def fixtures():
     assert all(x["BCRCPlus"] is None for x in review["players"].values())
     assert review["players"]["1"]["candidateBCRCPlus"] is not None
     assert review["players"]["4"]["BCRCPlusUnavailableReason"] == "noParkFactor"
-    # A run-value gap over 2% is rejected even with an available park factor.
-    tracking_review = calculate_players(official, team, exposure,
-                        [(1, 970, 0), (2, 1000, 20), *values[2:]],
-                        retain_coverage_review=True)
-    assert tracking_review["coverageBreakdown"]["trackingUnavailableWithParkPA"] == 1000
+    # 95% is eligible but only estimated; 94% is still excluded.
+    extended_official = {**official, 7: {"plateAppearances": 100}}
+    extended_team = dict(team, plateAppearances=4130)
+    extended_exposure = dict(exposure, officialPlayers=7, officialTeamTotal=4130,
+                             players={**exposure["players"], "7": e(100, 100, "complete")})
+    estimated_review = calculate_players(extended_official, extended_team, extended_exposure,
+                                        values + [(7, 95, 3.5)])
+    assert estimated_review["players"]["7"]["BCRCPlusStatus"] == "estimated"
+    assert estimated_review["players"]["7"]["runValueQuality"] == "estimate95To98"
+    assert estimated_review["players"]["7"]["runValueCoverage"] == .95
+    assert estimated_review["players"]["7"]["runValuePADifference"] == -5
+    assert estimated_review["players"]["7"]["battingRunValue"] == 3.5
+    tracking_review = calculate_players(extended_official, extended_team, extended_exposure,
+                                       values + [(7, 94, 3.5)], retain_coverage_review=True)
+    assert tracking_review["coverageBreakdown"]["trackingUnavailableWithParkPA"] == 100
     assert tracking_review["coverageBreakdown"]["trackingUnavailableWithParkReasonsPA"] == {
-        "insufficientPlayerRunValueCoverage": 1000}
+        "insufficientPlayerRunValueCoverage": 100}
     assert tracking_review["coverageBreakdown"]["parkUnavailablePA"] == 30
+    assert tracking_review["players"]["7"]["BCRCPlus"] is None
+    # A raw league count of 99% can hide one excess PA. The capped
+    # official coverage gate must still reject this.
+    cap_official = {1: {"plateAppearances": 50}, 2: {"plateAppearances": 50}}
+    cap_team = {"plateAppearances": 100, "runs": 12}
+    cap_exposure = {"officialPlayers": 2, "officialTeamTotal": 100, "players": {
+        "1": e(50, 100, "complete"), "2": e(50, 100, "complete")}}
+    expect_error(lambda: calculate_players(cap_official, cap_team, cap_exposure,
+                                            [(1, 51, 0), (2, 48, 0)]))
+    print("PASS 95% shortfall, unchanged PA excess and capped coverage fixtures", flush=True)
     assert result["coverageGatePassed"] is True
     print("PASS coverage breakdown and failed-cohort review fixtures", flush=True)
     print("PASS park-adjusted batting calculation fixtures", flush=True)
@@ -398,7 +461,7 @@ def main():
     result = calculate_players(official, team_totals, report["groups"]["hitting"], rows,
                                retain_coverage_review=True)
     payload = {
-        "schema": 1, "policyVersion": POLICY, "diagnosticRevision": "coverage-review-1",
+        "schema": 1, "policyVersion": POLICY, "diagnosticRevision": "coverage-policy-2",
         "season": year, "diagnosticOnly": True,
         "generatedAt": datetime.now(timezone.utc).isoformat(),
         "exposureGeneratedAt": report["generatedAt"],
@@ -410,7 +473,11 @@ def main():
             "BCRCPlus": "provisional plus centering offset; eligible tracked-PA-weighted mean = 100",
             "note": "BC run-value-based estimate; not official FanGraphs wRC+",
             "minimumLeagueRunValueCoverage": MIN_LEAGUE_COVERAGE_PERCENT / 100,
-            "maximumIndividualRelativePADifference": MAX_PLAYER_PA_DIFFERENCE_PERCENT / 100,
+            "minimumIndividualTrackedPACoverage": MIN_PLAYER_TRACKED_PA_PERCENT / 100,
+            "highCoverageEstimateThreshold": HIGH_COVERAGE_PA_PERCENT / 100,
+            "maximumIndividualExcessPA": 1,
+            "maximumIndividualRelativeExcess": MAX_PLAYER_EXCESS_PERCENT / 100,
+            "incompleteTracking": "estimated from actual tracked PA only; missing events are not imputed",
             "minimumEligibleOfficialPACoverage": MIN_ELIGIBLE_COVERAGE_PERCENT / 100,
         }, **result,
     }
@@ -418,7 +485,8 @@ def main():
     for title, key in (("LEAGUE BASELINE", "baseline"), ("RUN VALUE COVERAGE", "coverage"),
                        ("COVERAGE BREAKDOWN", "coverageBreakdown"),
                        ("RC NORMALISATION (CANDIDATE COHORT)", "normalisation"), ("AVAILABLE METRICS", "metricCounts"),
-                       ("PLAYER STATUSES", "statusCounts"), ("UNAVAILABLE REASONS", "unavailableReasons"),
+                       ("PLAYER STATUSES", "statusCounts"), ("RUN VALUE QUALITY", "runValueQualityCounts"),
+                       ("UNAVAILABLE REASONS", "unavailableReasons"),
                        ("BATTING WARNINGS", "warnings")):
         print(title + ":", json.dumps(result[key]), flush=True)
     for pid in ("592450", "665742", "660271", "605141", "665489"):
