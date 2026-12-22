@@ -1,0 +1,95 @@
+name: Test Park-Adjusted Batting
+
+on:
+  workflow_dispatch:
+    inputs:
+      season:
+        description: 'Season (blank = newest year with verified playing time)'
+        required: false
+        type: string
+        default: ''
+      exposure_run_id:
+        description: 'Optional successful Test League Park Exposure run ID for this season'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  park-hitting:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run offline batting fixtures
+        run: python3 -u analytics-park-hitting.py --self-test
+
+      - name: Resolve season and input
+        id: selection
+        env:
+          REQUESTED_SEASON: ${{ inputs.season }}
+          EXPOSURE_RUN_ID: ${{ inputs.exposure_run_id }}
+        run: |
+          set -euo pipefail
+          year=$(python3 analytics-park-hitting.py --resolve-season --season "$REQUESTED_SEASON")
+          [[ "$year" =~ ^[0-9]{4}$ ]]
+          if [ -n "$EXPOSURE_RUN_ID" ]; then
+            [[ "$EXPOSURE_RUN_ID" =~ ^[0-9]+$ ]]
+          fi
+          echo "season=$year" >> "$GITHUB_OUTPUT"
+          echo "SELECTED SEASON: $year"
+
+      - name: Restore previously verified exposure artifact
+        if: inputs.exposure_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: park-exposure-report-${{ steps.selection.outputs.season }}
+          path: park-input
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.exposure_run_id }}
+
+      - name: Generate exposure report if no prior run was supplied
+        if: inputs.exposure_run_id == ''
+        env:
+          TEST_SEASON: ${{ steps.selection.outputs.season }}
+        run: |
+          mkdir -p park-input
+          python3 -u analytics-league-exposure.py \
+            --season "$TEST_SEASON" --workers 4 \
+            --output park-input/park-exposure-report.json
+
+      - name: Validate and calculate BC batting index
+        env:
+          TEST_SEASON: ${{ steps.selection.outputs.season }}
+        run: |
+          set -euo pipefail
+          test -s park-input/park-exposure-report.json
+          python3 -u analytics-park-hitting.py \
+            --season "$TEST_SEASON" \
+            --exposure park-input/park-exposure-report.json \
+            --output park-hitting-review.json
+          python3 - <<'PYTHON'
+          import json, math, os
+          from pathlib import Path
+          p = json.loads(Path("park-hitting-review.json").read_text())
+          assert p["diagnosticOnly"] is True
+          assert p["policyVersion"] == "7.5.6j.2"
+          assert p["season"] == int(os.environ["TEST_SEASON"])
+          assert p["players"] and p["metricCounts"]["BCRCPlus"] > 0
+          assert math.isclose(p["normalisation"]["eligibleWeightedMean"], 100, rel_tol=0, abs_tol=1e-9)
+          assert p["coverage"]["eligibleOfficialPACoverage"] >= .90
+          print("PASS diagnostic output guard")
+          PYTHON
+
+      - name: Preserve batting validation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: park-hitting-review-${{ steps.selection.outputs.season }}
+          path: park-hitting-review.json
+          if-no-files-found: error
+          retention-days: 14
