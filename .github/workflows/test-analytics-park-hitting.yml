@@ -80,11 +80,21 @@ jobs:
           p = json.loads(Path("park-hitting-review.json").read_text())
           assert p["diagnosticOnly"] is True
           assert p["coverageGatePassed"] is True
-          assert p["policyVersion"] == "7.5.6j.2"
+          assert p["policyVersion"] == "7.5.6j.2.1"
+          assert p["method"]["minimumIndividualTrackedPACoverage"] == .95
+          assert p["method"]["maximumIndividualExcessPA"] == 1
+          assert p["method"]["maximumIndividualRelativeExcess"] == .02
+          assert p["coverage"]["leagueOfficialPACoverage"] >= .99
           assert p["season"] == int(os.environ["TEST_SEASON"])
           assert p["players"] and p["metricCounts"]["BCRCPlus"] > 0
           assert math.isclose(p["normalisation"]["eligibleWeightedMean"], 100, rel_tol=0, abs_tol=1e-9)
           assert p["coverage"]["eligibleOfficialPACoverage"] >= .90
+          for player in p["players"].values():
+              if player["BCRCPlus"] is not None:
+                  assert player["runValueCoverage"] >= .95
+                  assert player["parkStatus"] in ("complete", "estimated")
+                  if player["runValuePADifference"] != 0 or player["parkStatus"] != "complete":
+                      assert player["BCRCPlusStatus"] == "estimated"
           print("PASS diagnostic output guard")
           PYTHON
 
