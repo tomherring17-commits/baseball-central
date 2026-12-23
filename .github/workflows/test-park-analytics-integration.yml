@@ -1,0 +1,70 @@
+name: Test Park Analytics Integration
+
+on:
+  workflow_dispatch:
+    inputs:
+      season:
+        description: 'Season (blank = every available season since 2024)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: baseball-central-park-analytics-test
+  cancel-in-progress: false
+
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run offline integration fixtures
+        run: |
+          set -euo pipefail
+          python3 -u publish-park-analytics.py --self-test
+
+      - name: Generate verified staging dataset
+        env:
+          TEST_SEASON: ${{ inputs.season }}
+        run: |
+          set -euo pipefail
+          mkdir -p park-staging
+          python3 -u publish-park-analytics.py \
+            --mode normal --force --require-fresh --workers 4 \
+            --season "$TEST_SEASON" \
+            --output park-staging/park-adjusted-analytics.json
+
+      - name: Validate staged feed and print season summary
+        run: |
+          set -euo pipefail
+          python3 -u publish-park-analytics.py \
+            --verify-only park-staging/park-adjusted-analytics.json
+          python3 - <<'PYTHON'
+          import json
+          from pathlib import Path
+          feed = json.loads(Path('park-staging/park-adjusted-analytics.json').read_text())
+          for year, data in sorted(feed['seasons'].items()):
+              hit = data['validation']['hitting']
+              pitch = data['validation']['pitching']
+              print(year, 'BC RC+:', hit['metricCounts']['BCRCPlus'],
+                    'complete:', hit['statusCounts'].get('complete', 0),
+                    'estimated:', hit['statusCounts'].get('estimated', 0),
+                    'eligible PA coverage:', f"{hit['coverage']['eligibleOfficialPACoverage']:.2%}")
+              print(year, 'BC ERA+:', pitch['metricCounts']['BCERAPlus'],
+                    'BC FIP-:', pitch['metricCounts']['BCFIPMinus'],
+                    'pitchers:', len(data['pitching']))
+          print('PASS STAGED PARK ANALYTICS — production unchanged')
+          PYTHON
+
+      - name: Preserve staged analytics artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: park-adjusted-analytics-staging
+          path: park-staging/park-adjusted-analytics.json
+          if-no-files-found: error
+          retention-days: 14
