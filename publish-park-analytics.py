@@ -2,7 +2,8 @@
 
 Run in a staging directory; never writes the existing advanced analytics feed.
 Only publish a whole verified season, and retain the last verified dataset on
-failed refreshes. This module is not yet wired into the production workflow.
+failed refreshes. Run by refresh-season-analytics.yml; the verified result is
+published by publish.yml.
 """
 import argparse
 from collections import Counter
@@ -302,17 +303,20 @@ def live_season(year, workers):
 
 
 def discover_years():
-    current = datetime.now(UTC).year
+    today = datetime.now(UTC)
+    current = today.year
     # Never silently omit a historical season. Current year may have no
     # playing time yet (offseason). Retry it automatically next refresh.
     years = list(range(2024, current))
-    if C.season_data(current) is not None:
+    # The regular season never starts before March. In January and February
+    # the API may not list the new season at all, so do not depend on it.
+    if today.month >= 3 and C.season_data(current) is not None:
         years.append(current)
     require(years, "No season with playing time")
     return years
 
 
-def refresh(output, previous, mode, requested, force, strict, build, discover=discover_years):
+def refresh(output, previous, mode, requested, force, strict, build, discover=discover_years, bootstrap=False):
     old = None
     if previous and previous.is_file():
         try:
@@ -320,8 +324,13 @@ def refresh(output, previous, mode, requested, force, strict, build, discover=di
         except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
             print(f"::warning::Invalid previous park feed: {exc}", flush=True)
             # Do not replace a corrupt backup with an unverifiable partial dataset.
-            if mode in ("lockout", "unknown") or requested:
+            if (mode in ("lockout", "unknown") and not bootstrap) or requested:
                 raise ValueError("No trustworthy previous park feed") from exc
+    if bootstrap and old is None and mode in ("lockout", "unknown"):
+        # A lockout freezes updates; it must not prevent the first verified
+        # build of seasons that have already been completed.
+        print(f"PARK ANALYTICS FIRST BUILD: {mode}", flush=True)
+        mode = "normal"
     if mode in ("lockout", "unknown"):
         require(old is not None, "Park refresh deferred: no verified backup")
         if output != previous:
@@ -452,6 +461,17 @@ def self_test():
         assert path.read_bytes() == original
         rejects(lambda: refresh(other.with_name("none.json"), None, "lockout", None, False, False, should_not_run))
         rejects(lambda: refresh(other.with_name("none.json"), None, "normal", None, True, False, fail, lambda: [2024]))
+        first = Path(temp) / "bootstrap.json"
+        refresh(first, first, "lockout", None, False, False, lambda y: dict(season, season=y),
+                lambda: [2024, 2025], bootstrap=True)
+        seeded = first.read_bytes()
+        refresh(first, first, "lockout", None, True, False, should_not_run, should_not_run, bootstrap=True)
+        assert first.read_bytes() == seeded
+        first.write_text("{broken")
+        rejects(lambda: refresh(first, first, "lockout", None, False, False, should_not_run, should_not_run))
+        refresh(first, first, "lockout", None, False, False, lambda y: dict(season, season=y),
+                lambda: [2024, 2025], bootstrap=True)
+        assert set(read_feed(first)["seasons"]) == {"2024", "2025"}
         next_year = min(2026, datetime.now(UTC).year)
         refresh(path, path, "normal", next_year, True, True, lambda y: dict(season, season=y))
         assert set(read_feed(path)["seasons"]) == {"2024", "2025", str(next_year)}
@@ -470,6 +490,8 @@ def main():
     parser.add_argument("--mode", choices=("normal", "lockout", "unknown", "recovery"), default="unknown")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--require-fresh", action="store_true", help="Fail if any requested live refresh fails")
+    parser.add_argument("--bootstrap", action="store_true",
+                        help="Allow the first verified build during a lockout")
     args = parser.parse_args()
     require((E.POLICY, H.POLICY, P.POLICY) == tuple(POLICIES[k] for k in ("exposure", "hitting", "pitching")),
             "Diagnostic policies have changed; review integration before refresh")
@@ -484,7 +506,7 @@ def main():
     requested = P.resolve_season(args.season) if args.season else None
     refresh(args.output.resolve(), args.previous.resolve() if args.previous else None,
             args.mode, requested, args.force, args.require_fresh,
-            lambda y: live_season(y, args.workers))
+            lambda y: live_season(y, args.workers), bootstrap=args.bootstrap)
 
 
 if __name__ == "__main__":
