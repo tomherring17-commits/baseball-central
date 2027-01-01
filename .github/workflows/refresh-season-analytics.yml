@@ -1,0 +1,89 @@
+name: Refresh Season Analytics
+
+# Builds the slower season datasets (park-adjusted analytics and Bases Gained)
+# away from the hourly feed. Verified results are stored on the analytics-data
+# branch; "Refresh Baseball Central" validates and publishes them.
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild every season now (ignored during a lockout once data is saved)
+        type: boolean
+        default: false
+  schedule:
+    - cron: '41 10 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: baseball-central-season-analytics
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run offline fixtures
+        run: |
+          set -euo pipefail
+          python3 -u publish-bases-gained.py --self-test
+          python3 -u publish-park-analytics.py --self-test
+
+      - name: Open analytics branch
+        run: bash season-analytics-branch.sh open "$RUNNER_TEMP/analytics"
+
+      - name: Determine labour operating mode
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin persistent-data
+          git worktree add --detach "$RUNNER_TEMP/backup" FETCH_HEAD
+          mode=$(python3 -c "
+          import json, pathlib, sys
+          try: value = json.loads(pathlib.Path(sys.argv[1]).read_text())['status']
+          except (OSError, ValueError, KeyError, TypeError): value = 'unknown'
+          print(value if value in ('lockout', 'recovery') else 'unknown')
+          " "$RUNNER_TEMP/backup/labour-status.json")
+          if [ "$mode" = recovery ] && [ -f "$RUNNER_TEMP/backup/recovery-complete.json" ] \
+            && python3 recovery-completion.py check "$RUNNER_TEMP/backup"; then mode=normal; fi
+          echo "SELECTED LABOUR MODE: $mode"
+          echo "BC_LABOUR_MODE=$mode" >> "$GITHUB_ENV"
+
+      - name: Refresh Bases Gained
+        id: bases
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          python3 -u publish-bases-gained.py --mode "$BC_LABOUR_MODE" \
+            ${{ inputs.force && '--force' || '' }} \
+            --previous "$RUNNER_TEMP/analytics/bases-gained.json" \
+            --output "$RUNNER_TEMP/analytics/bases-gained.json"
+
+      - name: Save Bases Gained
+        if: steps.bases.outcome == 'success'
+        run: bash season-analytics-branch.sh save "$RUNNER_TEMP/analytics" bases-gained.json
+
+      - name: Refresh park-adjusted analytics
+        id: park
+        continue-on-error: true
+        timeout-minutes: 150
+        run: |
+          python3 -u publish-park-analytics.py --mode "$BC_LABOUR_MODE" --bootstrap \
+            ${{ inputs.force && '--force' || '' }} --workers 4 \
+            --previous "$RUNNER_TEMP/analytics/park-adjusted-analytics.json" \
+            --output "$RUNNER_TEMP/analytics/park-adjusted-analytics.json"
+
+      - name: Save park-adjusted analytics
+        if: steps.park.outcome == 'success'
+        run: bash season-analytics-branch.sh save "$RUNNER_TEMP/analytics" park-adjusted-analytics.json
+
+      - name: Report result
+        run: |
+          echo "Bases Gained: ${{ steps.bases.outcome }}"
+          echo "Park-adjusted: ${{ steps.park.outcome }}"
+          test "${{ steps.bases.outcome }}" = success
+          test "${{ steps.park.outcome }}" = success
