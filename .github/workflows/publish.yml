@@ -224,6 +224,9 @@ jobs:
           echo "Starting analytics refresh:"
           python3 -u refresh-analytics.py
 
+      - name: Publish verified season analytics
+        continue-on-error: true
+        run: python3 -u publish-season-analytics.py
 
       - name: Prepare allowlisted persistent backup
         run: |
