@@ -198,6 +198,10 @@ jobs:
           cp Published/feed.json site/feed.json
           printf '{"app":"Baseball Central","status":"online"}\n' > site/test.json
 
+      - name: Publish widget data
+        continue-on-error: true
+        run: python3 publish-widget.py
+
       - name: Publish verified Statcast statistics
         run: python3 publish-statcast.py
 
